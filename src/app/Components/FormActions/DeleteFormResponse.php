@@ -8,9 +8,14 @@ use MM\Meros\Contracts\Features\Automation\FlowActionResponse;
 use MM\Meros\App\Models\FormResponse;
 
 final class DeleteFormResponse extends FlowAction {
+    /**
+     * Configures optional deletion of an already-stored response.
+     *
+     * @return void
+     */
     protected function configure(): void {
-        $this->name('store_response');
-        $this->label('Store Response');
+        $this->name('delete_form_response');
+        $this->label('Delete Response');
         $this->addInput(
             'response_id',
             'integer',

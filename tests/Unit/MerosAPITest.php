@@ -27,6 +27,10 @@ use MM\Meros\Facades\Components\Fields;
 use MM\Meros\App\Components\Fields\Text;
 use MM\Meros\App\Components\Fields\Repeater;
 use Illuminate\Routing\RouteCollection;
+use MM\Meros\Contracts\Features\Automation\FlowAction;
+use MM\Meros\Contracts\Features\Automation\FlowActionResponse;
+use MM\Meros\Facades\Automation\FlowActions;
+use MM\Meros\Support\FormActionsRunner;
 
 final class MerosAPITest extends TestCase {
     public static array $meta = [];
@@ -318,6 +322,65 @@ final class MerosAPITest extends TestCase {
     }
 
     /**
+     * Template and post actions execute after their editor payloads are normalized.
+     *
+     * @return void
+     */
+    public function test_template_and_post_action_payloads_survive_storage_and_inspection(): void {
+        $host = PostTypes::checkout($this->provider)->makeFrom(APIPayloadTemplateHost::class);
+        Fields::checkout($this->provider)->register(Text::class, 'text');
+        FlowActions::checkout($this->provider)->register(APIPayloadAction::class, 'api_payload_action');
+        $host->meta(function (PostMetaContainer $container): void {
+            $container->name('form_actions');
+            $container->add('array', fn (PostMeta $item) => $item->name('form_actions'));
+        });
+        $actions = $host->getFormTemplateActions();
+        $actions[] = [
+            'action' => 'api_payload_action',
+            'action_unique_id' => 'additional',
+            'message_value' => 'Post message',
+        ];
+        $actions[] = [
+            'action' => 'api_payload_action',
+            'action_unique_id' => 'failure_only',
+            'message_value' => 'Must be skipped',
+            'run_when' => 'failure',
+        ];
+        $this->allowWrites($host->getHandle());
+        $response = $this->request('/meros-api/posts/' . $host->getHandle(), 'test-key', 'POST', json_encode([
+            'post_title' => 'Mixed action form',
+            'form_actions' => $actions,
+        ], JSON_THROW_ON_ERROR));
+        self::assertSame(201, $response->getStatusCode(), $response->getContent());
+        $postId = json_decode($response->getContent(), true, 512, JSON_THROW_ON_ERROR)['ID'];
+        $normalized = $host->getFormActions($postId, true);
+        self::assertArrayNotHasKey('__form_data', $normalized[0]);
+        self::assertArrayNotHasKey('__form_data', $normalized[1]);
+        APIPayloadAction::$inputs = [];
+        $runner = new FormActionsRunner($postId, 999, $normalized, []);
+        self::assertTrue($runner->run(), $runner->getLastError());
+        self::assertSame([['message' => 'Template message'], ['message' => 'Post message']], APIPayloadAction::$inputs);
+        self::assertSame(['success', 'success', 'skipped'], array_column($runner->getCompletedActions(), 'status'));
+
+        APIPayloadAction::$inputs = [];
+        $stored = $host->getFormActionsStorageValue($normalized, $postId)['form_actions'];
+        $legacy = new FormActionsRunner($postId, 999, $stored, []);
+        self::assertTrue($legacy->run(), $legacy->getLastError());
+        self::assertSame([['message' => 'Template message'], ['message' => 'Post message']], APIPayloadAction::$inputs);
+
+        APIPayloadAction::$inputs = [];
+        $malformed = new FormActionsRunner($postId, 999, [[
+            'action' => 'api_payload_action',
+            'action_unique_id' => 'invalid',
+            '__form_data' => false,
+            'message_value' => 'Must not override an invalid editor payload',
+        ]], []);
+        self::assertFalse($malformed->run());
+        self::assertStringContainsString('Invalid configuration for action', $malformed->getLastError());
+        self::assertSame([], APIPayloadAction::$inputs);
+    }
+
+    /**
      * A write scope does not override a template's locked actions.
      *
      * @return void
@@ -513,6 +576,51 @@ final class MerosAPITest extends TestCase {
     }
 
     /**
+     * Newly added action rows do not prevent unrelated form metadata from loading.
+     *
+     * @return void
+     */
+    public function test_unconfigured_action_rows_do_not_break_form_inspection(): void {
+        $host = PostTypes::checkout($this->provider)->makeFrom(APIFormHost::class);
+        $db = Model::getConnectionResolver()->connection();
+        $db->table('posts')->where('ID', 1)->update(['post_type' => $host->getHandle()]);
+        $db->table('postmeta')->insert([
+            ['post_id' => 1, 'meta_key' => '_meros_form_structure', 'meta_value' => serialize(['rows' => []])],
+            ['post_id' => 1, 'meta_key' => '_meros_form_actions', 'meta_value' => serialize(['form_actions' => [
+                ['action' => 'send_an_email', 'action_unique_id' => 'pending', '__form_data' => ''],
+                ['action' => 'send_an_email', 'action_unique_id' => 'whitespace', '__form_data' => '   '],
+                ['action' => 'send_an_email', 'action_unique_id' => 'configured', '__form_data' => '{"email_subject_value":"Configured"}'],
+            ]])],
+        ]);
+        $actions = $host->getFormActions(1, true);
+        self::assertSame([
+            ['action' => 'send_an_email', 'action_unique_id' => 'pending'],
+            ['action' => 'send_an_email', 'action_unique_id' => 'whitespace'],
+            ['action' => 'send_an_email', 'action_unique_id' => 'configured', 'email_subject_value' => 'Configured'],
+        ], $actions);
+        self::assertSame(['rows' => []], $host->getFormStructure(1, true));
+    }
+
+    /**
+     * Corrupt non-empty action configurations fail explicitly instead of disappearing.
+     *
+     * @return void
+     */
+    public function test_malformed_action_configuration_is_reported_during_inspection(): void {
+        $host = PostTypes::checkout($this->provider)->makeFrom(APIFormHost::class);
+        $db = Model::getConnectionResolver()->connection();
+        $db->table('posts')->where('ID', 1)->update(['post_type' => $host->getHandle()]);
+        $db->table('postmeta')->insert([
+            'post_id' => 1,
+            'meta_key' => '_meros_form_actions',
+            'meta_value' => serialize(['form_actions' => [['action' => 'send_an_email', '__form_data' => '{invalid']]]),
+        ]);
+        $this->expectException(\UnexpectedValueException::class);
+        $this->expectExceptionMessage('Invalid configuration for form action: send_an_email.');
+        $host->getFormActions(1, true);
+    }
+
+    /**
      * Normalizing container-backed settings and actions does not reveal hidden fields.
      *
      * @return void
@@ -585,6 +693,50 @@ class APIFormHost extends PostType implements FormHost {
     protected function configure(): void {
         $this->handle('api-form-host');
         $this->hasForm();
+    }
+}
+
+final class APIPayloadTemplateHost extends PostType implements FormHost {
+    use UsesForms;
+
+    /**
+     * Declares a template action that can be combined with post-specific actions.
+     *
+     * @return void
+     */
+    protected function configure(): void {
+        $this->handle('api-payload-template-host');
+        $this->hasForm()->withTemplate('Inherited', fn (\MM\Meros\Contracts\Features\Components\Form $form) => $form, [[
+            'action' => 'api_payload_action',
+            'action_unique_id' => 'inherited',
+            'message_value' => 'Template message',
+            'error_behaviour' => 'stop_and_show_error',
+        ]]);
+    }
+}
+
+final class APIPayloadAction extends FlowAction {
+    public static array $inputs = [];
+
+    /**
+     * Configures an input without sending email or invoking external services.
+     *
+     * @return void
+     */
+    protected function configure(): void {
+        $this->name('api_payload_action');
+        $this->addInput('message', 'string', required: true, outsideRepeater: true);
+    }
+
+    /**
+     * Captures the parsed input for the integration assertions.
+     *
+     * @param array $input The validated action input.
+     * @return FlowActionResponse
+     */
+    public function run(array $input): FlowActionResponse {
+        self::$inputs[] = $input;
+        return new FlowActionResponse($input);
     }
 }
 

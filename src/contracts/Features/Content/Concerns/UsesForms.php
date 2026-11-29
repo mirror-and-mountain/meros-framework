@@ -1390,7 +1390,12 @@ trait UsesForms {
         foreach ($actions as $index => $action) {
             foreach ($action as $property => $value) {
                 if ($property === '__form_data') {
-                    $value = is_string($value) ? json_decode($value, true) : $value;
+                    $value = is_string($value)
+                        ? (trim($value) === '' ? [] : json_decode($value, true))
+                        : $value;
+                    if (!is_array($value)) {
+                        throw new \UnexpectedValueException('Invalid configuration for form action: ' . ($action['action'] ?? 'unknown') . '.');
+                    }
                     $actions[$index] = array_merge($action, $value);
                     unset($actions[$index]['__form_data']);
                     break;

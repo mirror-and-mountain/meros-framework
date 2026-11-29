@@ -92,7 +92,14 @@ Hidden container values
 are preserved. Form structure is reconstructed through the existing form builder
 and saved in its storage serialization format; template action and setting locks
 are enforced. Action configurations use the normalized `form_actions` array,
-not the editor's internal `__form_data` JSON strings.
+not the editor's internal `__form_data` JSON strings. Action execution accepts both
+the normalized configuration and existing editor-stored payloads, including
+actions inherited from a template.
+New editor rows may have an empty configuration until their action is configured;
+required action inputs are validated when the action runs.
+
+Form submissions store a response before running actions. The optional **Delete
+Response** (`delete_form_response`) action removes that saved response.
 
 `taxonomies` maps associated taxonomy handles to arrays of **existing integer
 term IDs**. Each supplied list replaces that taxonomy's assignments; `[]` clears

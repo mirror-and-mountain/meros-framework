@@ -274,10 +274,15 @@ class FlowRunner {
     }
 
     /**
-     * Returns the decoded editor configuration for an action.
+     * Returns normalized configuration or decodes the legacy editor payload.
+     *
+     * @param array $actionConfig The normalized or editor-stored action.
+     * @return array
      */
     private function getActionConfiguration(array $actionConfig): array {
-        $payload = $actionConfig['__form_data'] ?? [];
+        $payload = array_key_exists('__form_data', $actionConfig)
+            ? $actionConfig['__form_data']
+            : $actionConfig;
         if (is_string($payload)) {
             $payload = $payload === '' ? [] : json_decode($payload, true);
         }
@@ -313,10 +318,6 @@ class FlowRunner {
 
         if ($inputSchema === []) {
             return [];
-        }
-
-        if (!array_key_exists('__form_data', $actionConfig)) {
-            return $payloadError;
         }
 
         $payload = $this->getActionConfiguration($actionConfig);
