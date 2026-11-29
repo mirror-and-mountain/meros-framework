@@ -276,10 +276,30 @@
 
 .meros-repeater-field .ts-wrapper .ts-control {
     display: block !important;
+    white-space: normal;
 
     input {
         min-width: 100%;
     }
+}
+
+.meros-repeater-field .ts-wrapper.multi .ts-control {
+    display: flex !important;
+    flex-wrap: wrap;
+
+    input {
+        flex: 1 1 4rem;
+        min-width: 4rem;
+    }
+}
+
+/* Collapse TomSelect's hidden input in place, since it isn't moved off-screen inside repeaters. */
+.meros-repeater-field .ts-wrapper.multi.input-hidden .ts-control > input {
+    left: 0 !important;
+    flex: 0 0 0;
+    width: 0 !important;
+    min-width: 0 !important;
+    opacity: 0;
 }
 
 /* Handling for nested choice fields */

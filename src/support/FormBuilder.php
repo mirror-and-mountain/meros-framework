@@ -42,20 +42,6 @@ class FormBuilder {
      */
     private bool $isFormTemplate = false;
 
-    /**
-     * Settings provided by the form host's template if one exists.
-     *
-     * @var array
-     */
-    private array $templateSettings = [];
-
-    /**
-     * Actions provided by the form host's template if one exists.
-     *
-     * @var array
-     */
-    private array $templateActions = [];
-
     public function __construct(FormHost $postType) {
         $this->postType = $postType;
         $this->isFormTemplate = $postType instanceof FormTemplate;
@@ -66,43 +52,153 @@ class FormBuilder {
     // =========================================================================
 
     /**
-     * Registers the builder meta box and the save action for the owning post type.
-     * 
-     * @param array $templateSettings The settings provided by the form host's template.
-     * @param array $templateActions  The actions provided by the form host's template.
+     * Registers the builder meta box, the save action and the builder's AJAX actions for the owning post type.
      *
      * @return void
      */
-    public function register(array $templateSettings = [], array $templateActions = []): void {
-        $this->templateSettings = $templateSettings;
-        $this->templateActions  = $templateActions;
-
+    public function register(): void {
         $componentTemplate = $this->makeComponentTemplate();
         $repeaterFieldTemplate = $this->makeRepeaterFieldTemplate();
 
         $this->addSaveAction();
-        $action = $this->registerRepeaterDefaultsAction();
+        $action         = $this->registerRepeaterDefaultsAction();
+        $templateAction = $this->registerSelectTemplateAction();
+        $resetAction    = $this->registerResetAction();
 
-        $this->postType->metaBox('form_builder', 'Form Builder', function (\WP_Post $post) use ($componentTemplate, $repeaterFieldTemplate, $action): void {
-            $formData = [];
-            $formData = $this->postType->getFormStructure($post->ID);
+        $this->postType->metaBox('form_builder', 'Form Builder', function (\WP_Post $post) use ($componentTemplate, $repeaterFieldTemplate, $action, $templateAction, $resetAction): void {
+            $hasTemplate      = !$this->isFormTemplate && $this->postType->hasFormTemplate($post->ID);
+            $templateSettings = $hasTemplate ? $this->postType->getFormTemplateSettings(false, $post->ID) : [];
+            $templateOptions  = $this->getTemplateOptions($post);
+
             echo Livewire::mount('meros::form-builder', [
-                'formData'              => $formData,
+                'formData'              => $this->postType->getFormStructure($post->ID),
                 'componentTemplate'     => $componentTemplate,
                 'repeaterFieldTemplate' => $repeaterFieldTemplate,
                 'postId'                => $post->ID,
                 'repeaterDefaultsAction' => $action,
                 'repeaterDefaultsNonce' => Ajax::getActionNonce($action),
                 'isFormTemplate'        => $this->isFormTemplate,
-                'templateSettings'      => $this->templateSettings,
-                'templateLockSettings'  => $this->isFormTemplate ? $this->postType->getFormSettings($post->ID) : $this->templateSettings,
-                'templateActions'       => $this->templateActions,
-                'templateFields'        => $this->postType->getTemplateFields() ?? [],
-                'templateRows'          => !$this->isFormTemplate && $this->postType->hasFormTemplate()
-                    ? ($this->postType->getFormStructure()['rows'] ?? [])
+                'templateSettings'      => $templateSettings,
+                'templateLockSettings'  => $this->isFormTemplate ? $this->postType->getFormSettings($post->ID) : $templateSettings,
+                'templateActions'       => $hasTemplate ? $this->postType->getFormTemplateActions(false, $post->ID) : [],
+                'templateFields'        => $hasTemplate ? ($this->postType->getTemplateFields($post->ID) ?? []) : [],
+                'templateRows'          => $hasTemplate
+                    ? ($this->postType->getFormTemplateStructure(false, $post->ID)['rows'] ?? [])
                     : [],
+                'templateOptions'       => $templateOptions,
+                'requiresTemplate'      => $templateOptions !== [] && $this->postType->getDeclaredFormTemplateNames() !== [],
+                'canReset'              => !$this->isFormTemplate && $this->postType->hasStoredFormData($post->ID),
+                'templateAction'        => $templateAction,
+                'templateNonce'         => Ajax::getActionNonce($templateAction),
+                'resetAction'           => $resetAction,
+                'resetNonce'            => Ajax::getActionNonce($resetAction),
             ]);
         });
+    }
+
+    /**
+     * Retrieves the templates the given post can start with, keyed by template key with the
+     * template's title as the value. Options are only offered while the post has no stored
+     * form structure and no template has been selected or implied.
+     *
+     * @param \WP_Post $post
+     *
+     * @return array<string, string>
+     */
+    private function getTemplateOptions(\WP_Post $post): array {
+        if ($this->isFormTemplate ||
+            $this->hasStoredFormStructure($post->ID) ||
+            $this->postType->getSelectedFormTemplateKey($post->ID) !== null
+        ) {
+            return [];
+        }
+
+        $options = [];
+        foreach ($this->postType->getAvailableFormTemplates() as $key => $title) {
+            $options[(string) $key] = is_string($title) && $title !== '' ? $title : (string) $key;
+        }
+
+        return $options;
+    }
+
+    /**
+     * Returns whether the given post has a stored form structure.
+     *
+     * @param integer $postId
+     *
+     * @return boolean
+     */
+    private function hasStoredFormStructure(int $postId): bool {
+        return metadata_exists('post', $postId, $this->postType->getFormStructureMetaKey());
+    }
+
+    /**
+     * Validates a builder AJAX request and returns the requested post ID. Sends a JSON
+     * error response and returns null when the request is not valid.
+     *
+     * @param array $args The AJAX request arguments.
+     *
+     * @return integer|null
+     */
+    private function getAuthorizedRequestPostId(array $args): ?int {
+        $postId = filter_var($args['post_id'] ?? null, FILTER_VALIDATE_INT);
+        $post = $postId ? get_post($postId) : null;
+        if (!$post instanceof \WP_Post || $post->post_type !== $this->postType->getHandle() || !current_user_can('edit_post', $postId)) {
+            wp_send_json_error(['message' => 'You cannot edit this form.'], 403);
+            return null;
+        }
+
+        return (int) $postId;
+    }
+
+    /**
+     * Registers the AJAX action used to start a form from one of its available templates.
+     *
+     * @return string The registered action name.
+     */
+    private function registerSelectTemplateAction(): string {
+        $action = 'meros_form_builder_template_' . $this->postType->getHandle();
+        Ajax::addAction($action, function (array $args): void {
+            $postId = $this->getAuthorizedRequestPostId($args);
+            if ($postId === null) {
+                return;
+            }
+
+            $key = is_string($args['template'] ?? null) ? sanitize_text_field(wp_unslash($args['template'])) : '';
+            if ($this->hasStoredFormStructure($postId) || !$this->postType->selectFormTemplate($postId, $key)) {
+                wp_send_json_error(['message' => 'The selected template is not available for this form.'], 400);
+                return;
+            }
+
+            wp_send_json_success(['redirect' => get_edit_post_link($postId, 'raw')]);
+        });
+
+        return $action;
+    }
+
+    /**
+     * Registers the AJAX action used to reset a form to its default state.
+     *
+     * @return string The registered action name.
+     */
+    private function registerResetAction(): string {
+        $action = 'meros_form_builder_reset_' . $this->postType->getHandle();
+        Ajax::addAction($action, function (array $args): void {
+            $postId = $this->getAuthorizedRequestPostId($args);
+            if ($postId === null) {
+                return;
+            }
+
+            if ($this->isFormTemplate) {
+                wp_send_json_error(['message' => 'Form templates cannot be reset.'], 400);
+                return;
+            }
+
+            $this->postType->resetForm($postId);
+            wp_send_json_success(['redirect' => get_edit_post_link($postId, 'raw')]);
+        });
+
+        return $action;
     }
 
     /**
@@ -460,6 +556,11 @@ class FormBuilder {
             }
 
             update_post_meta($postId, $this->postType->getFormStructureMetaKey(), $serializedStructure);
+
+            $templateKey = $this->isFormTemplate ? null : $this->postType->getSelectedFormTemplateKey($postId);
+            if ($templateKey !== null && !metadata_exists('post', $postId, $this->postType::FORM_TEMPLATE_META_KEY)) {
+                $this->postType->selectFormTemplate($postId, $templateKey);
+            }
         });
     }
 
@@ -998,8 +1099,9 @@ class FormBuilder {
 
         // A template's own reconstruction must not recursively load its template fields.
         if (!$this->isFormTemplate && $post->post_type !== 'form-template') {
-            $templateGroups = FormTemplateComponentLocks::groups($this->postType->getFormStructure()['rows'] ?? []);
-            $rows = $this->applyTemplateFields($rows, $this->postType->getTemplateFields() ?? [], $availableFields, $templateGroups);
+            $templateSettings = $this->postType->getFormTemplateSettings(false, $post->ID);
+            $templateGroups = FormTemplateComponentLocks::groups($this->postType->getFormTemplateStructure(false, $post->ID)['rows'] ?? []);
+            $rows = $this->applyTemplateFields($rows, $this->postType->getTemplateFields($post->ID) ?? [], $availableFields, $templateGroups, $templateSettings);
         }
         if ($useStoredRows) {
             $removedConditions = [];
@@ -1018,7 +1120,7 @@ class FormBuilder {
             $form->title($post->post_title);
             $form->description($post->post_content);
             $settings = $this->postType->getFormSettings($post->ID);
-            $templateSettings = $this->postType->hasFormTemplate() ? $this->postType->getFormSettings() : [];
+            $templateSettings = $this->postType->hasFormTemplate($post->ID) ? $this->postType->getFormTemplateSettings(false, $post->ID) : [];
             foreach ([
                 'display_as_pages' => 'displayAsPages',
                 'show_success_on_new_page' => 'showSuccessOnNewPage',
@@ -1101,14 +1203,16 @@ class FormBuilder {
      * @param array $rows
      * @param array $templateFields
      * @param array $availableFields
+     * @param array $templateGroups   The template's groups, keyed by group name.
+     * @param array $templateSettings The settings of the template used by the form.
      *
      * @return array
      */
-    private function applyTemplateFields(array $rows, array $templateFields, array $availableFields, array $templateGroups = []): array {
+    private function applyTemplateFields(array $rows, array $templateFields, array $availableFields, array $templateGroups = [], array $templateSettings = []): array {
         foreach ($rows as &$row) {
             foreach ($row['fields'] ?? [] as $index => $field) {
                 $templateField = $templateFields[$field['name'] ?? ''] ?? null;
-                if (!is_array($templateField) || !FormTemplateComponentLocks::flags($field, $templateField, $this->templateSettings, false)['__properties_locked_by_template']) {
+                if (!is_array($templateField) || !FormTemplateComponentLocks::flags($field, $templateField, $templateSettings, false)['__properties_locked_by_template']) {
                     continue;
                 }
 
@@ -1131,7 +1235,7 @@ class FormBuilder {
             if (!empty($row['childGroup'])) {
                 $group = &$row['childGroup'];
                 $templateGroup = $templateGroups[$group['name'] ?? ''] ?? null;
-                if (is_array($templateGroup) && FormTemplateComponentLocks::flags($group, $templateGroup, $this->templateSettings, false)['__properties_locked_by_template']) {
+                if (is_array($templateGroup) && FormTemplateComponentLocks::flags($group, $templateGroup, $templateSettings, false)['__properties_locked_by_template']) {
                     foreach (['title', 'description', 'conditions', 'conditionsString'] as $key) {
                         if (array_key_exists($key, $templateGroup)) {
                             $group[$key] = $templateGroup[$key];
@@ -1140,7 +1244,7 @@ class FormBuilder {
                         }
                     }
                 }
-                $group['rows'] = $this->applyTemplateFields($group['rows'] ?? [], $templateFields, $availableFields, $templateGroups);
+                $group['rows'] = $this->applyTemplateFields($group['rows'] ?? [], $templateFields, $availableFields, $templateGroups, $templateSettings);
                 unset($group);
             }
         }

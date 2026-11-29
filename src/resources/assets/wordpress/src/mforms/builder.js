@@ -5,6 +5,7 @@ const MerosModal = window.MerosModal;
 
 export const mformsBuilder = () => ({
     isFullscreen: false,
+    choosingTemplate: false,
     draggedComponentId: null,
     draggedComponentType: null,
     fieldInstanceSequence: 0,
@@ -16,6 +17,14 @@ export const mformsBuilder = () => ({
         if (!root.dataset.rowsNamePrefix) {
             root.dataset.rowsNamePrefix = 'form_components';
         }
+
+        // Only the top-level builder carries this flag; nested group builders share its scope.
+        if (root.hasAttribute('data-choosing-template')) {
+            this.choosingTemplate = true;
+        }
+
+        // The builder body is omitted while a template must be chosen.
+        if (!root.querySelector(':scope > .mforms-body')) return;
 
         this.syncFieldPositions(root);
         this.syncFieldDropZones(root);
@@ -78,6 +87,7 @@ export const mformsBuilder = () => ({
 
     getRows(root) {
         const body = root.querySelector(':scope > .mforms-body');
+        if (!body) return [];
 
         return Array.from(body.children)
             .filter(element => element.classList.contains('mforms-row'));
@@ -502,27 +512,78 @@ export const mformsBuilder = () => ({
         this.updateComponentLabels(root);
     },
 
-    resetToTemplate(root) {
-        if (!window.confirm('Reset this form to its template definition? Current builder changes will be lost. Save the post to apply the reset.')) {
-            return;
-        }
+    /**
+     * Posts a builder request for the given root's post and redirects to the returned edit screen.
+     *
+     * @param {HTMLElement} root   The builder root element.
+     * @param {string}      action The AJAX action name.
+     * @param {string}      nonce  The action's nonce.
+     * @param {Object}      data   Additional request fields.
+     *
+     * @returns {Promise<void>}
+     */
+    async sendBuilderRequest(root, action, nonce, data = {}) {
+        const request = new FormData();
+        request.append('action', action);
+        request.append('nonce', nonce);
+        request.append('post_id', root.dataset.postId);
+        Object.entries(data).forEach(([key, value]) => request.append(key, value));
 
-        const body = root.querySelector(':scope > .mforms-body');
-        const template = body.querySelector(':scope > template[x-ref="resetTemplate"]');
-        if (!template || !window.Alpine || typeof window.Alpine.initTree !== 'function') {
-            throw new Error('The form template or Alpine is unavailable to reset the builder.');
+        try {
+            const response = await fetch(root.dataset.ajaxUrl, { method: 'POST', body: request });
+            const result = await response.json();
+            if (!response.ok || !result?.success) {
+                throw new Error(result?.data?.message || 'The request could not be completed.');
+            }
+            window.location.href = result.data?.redirect || window.location.href;
+        } catch (error) {
+            window.alert(error.message);
         }
+    },
 
-        const rows = Array.from(template.content.children, row => row.cloneNode(true));
-        this.removeRowDropZones(root);
-        this.getRows(root).forEach(row => row.remove());
-        rows.forEach(row => {
-            body.insertBefore(row, template);
-            window.Alpine.initTree(row);
+    /**
+     * Starts the form from the given template.
+     *
+     * @param {HTMLElement} root     The builder root element.
+     * @param {string}      template The template key.
+     *
+     * @returns {Promise<void>}
+     */
+    startWithTemplate(root, template) {
+        if (!template) return Promise.resolve();
+        if (!this.choosingTemplate && this.getRows(root).length && !window.confirm('Start with this template? Unsaved builder changes will be lost.')) {
+            return Promise.resolve();
+        }
+        return this.sendBuilderRequest(root, root.dataset.templateAction, root.dataset.templateNonce, { template });
+    },
+
+    /**
+     * Dismisses the template picker and shows an empty builder.
+     *
+     * @param {HTMLElement} root The builder root element.
+     *
+     * @returns {void}
+     */
+    startFromScratch(root) {
+        this.choosingTemplate = false;
+        this.$nextTick(() => {
+            this.refreshLayout(root);
+            this.focusComponent(root);
         });
-        this.refreshLayout(root);
-        this.focusComponent(root);
-        this.announce(root, 'Form reset to its template. Save the post to apply the reset.');
+    },
+
+    /**
+     * Resets the form to its default state by removing its stored structure, settings and actions.
+     *
+     * @param {HTMLElement} root The builder root element.
+     *
+     * @returns {Promise<void>}
+     */
+    resetForm(root) {
+        if (!window.confirm('Reset this form? Its fields, settings and actions will be removed and it will return to its default state. This cannot be undone.')) {
+            return Promise.resolve();
+        }
+        return this.sendBuilderRequest(root, root.dataset.resetAction, root.dataset.resetNonce);
     },
 
     removeField(field) {

@@ -41,7 +41,7 @@ class FormSettingsControls {
                     $this->addTemplatePermissions($group);
                     $this->addPagination($group);
                     $this->addToggle($group, 'lock_display_as_pages', 'Lock Pagination Setting', 'Prevent forms using this template from overriding Display as Pages.', false);
-                    $this->addToggle($group, 'allow_actions_overrides', 'Allow Actions Overrides', 'Allow overriding default actions for the form.');
+                    $this->addToggle($group, 'allow_actions_overrides', 'Allow Actions Overrides', 'Allow forms using this template to edit the actions copied from it. When disabled, those forms always run this template\'s actions.');
                     $this->addSubmissionText($group);
                     $this->addSuccessOptions($group);
                     return;

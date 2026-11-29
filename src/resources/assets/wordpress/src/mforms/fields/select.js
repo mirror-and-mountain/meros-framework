@@ -224,6 +224,7 @@ const mformsSelect = () => {
                 labelField: 'text',
                 searchField: ['text'],
                 create: this.allowsAdd,
+                hidePlaceholder: this.multiple,
                 load: load,
                 onChange: (value) => {
                     el.tomselect.blur();

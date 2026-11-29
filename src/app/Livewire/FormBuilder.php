@@ -67,6 +67,43 @@ class FormBuilder extends Component {
     public ?string $repeaterDefaultsNonce = null;
 
     /**
+     * The templates the form can start with, keyed by template key.
+     *
+     * @var array<string, string>
+     */
+    public array $templateOptions = [];
+
+    /**
+     * Whether a template must be chosen before the builder is shown.
+     *
+     * @var boolean
+     */
+    public bool $requiresTemplate = false;
+
+    /**
+     * Whether the form has stored data that can be reset.
+     *
+     * @var boolean
+     */
+    public bool $canReset = false;
+
+    /**
+     * The AJAX action and nonce used to start the form from a template.
+     *
+     * @var string
+     */
+    public string $templateAction = '';
+    public ?string $templateNonce = null;
+
+    /**
+     * The AJAX action and nonce used to reset the form.
+     *
+     * @var string
+     */
+    public string $resetAction = '';
+    public ?string $resetNonce = null;
+
+    /**
      * The component template used to render form components.
      *
      * @var Repeater
@@ -80,6 +117,31 @@ class FormBuilder extends Component {
      */
     private Repeater $repeaterFieldTemplate;
 
+    /**
+     * Mounts the form builder component.
+     *
+     * @param array               $formData               The form's stored structure.
+     * @param Repeater            $componentTemplate      The editor template for field and group components.
+     * @param Repeater            $repeaterFieldTemplate  The editor template for repeater fields.
+     * @param boolean             $isFormTemplate         Whether the form being built is a form template.
+     * @param array               $templateSettings       The settings of the form's template.
+     * @param array               $templateActions        The actions of the form's template.
+     * @param array               $templateFields         The fields of the form's template.
+     * @param array               $templateRows           The rows of the form's template.
+     * @param integer             $postId                 The ID of the post being edited.
+     * @param string              $repeaterDefaultsAction The AJAX action used to resolve repeater defaults.
+     * @param string|null         $repeaterDefaultsNonce  The nonce for the repeater defaults action.
+     * @param array|null          $templateLockSettings   The settings used to resolve template locks.
+     * @param array<string,string> $templateOptions       The templates the form can start with.
+     * @param boolean             $requiresTemplate       Whether a template must be chosen before building.
+     * @param boolean             $canReset               Whether the form has stored data that can be reset.
+     * @param string              $templateAction         The AJAX action used to start from a template.
+     * @param string|null         $templateNonce          The nonce for the template action.
+     * @param string              $resetAction            The AJAX action used to reset the form.
+     * @param string|null         $resetNonce             The nonce for the reset action.
+     *
+     * @return void
+     */
     public function mount(
         array $formData,
         Repeater $componentTemplate,
@@ -93,6 +155,13 @@ class FormBuilder extends Component {
         string $repeaterDefaultsAction = '',
         ?string $repeaterDefaultsNonce = null,
         ?array $templateLockSettings = null,
+        array $templateOptions = [],
+        bool $requiresTemplate = false,
+        bool $canReset = false,
+        string $templateAction = '',
+        ?string $templateNonce = null,
+        string $resetAction = '',
+        ?string $resetNonce = null,
     ): void {
         $this->formData = $formData;
         $this->rows     = $formData['rows'] ?? [];
@@ -110,6 +179,14 @@ class FormBuilder extends Component {
         $this->postId = $postId;
         $this->repeaterDefaultsAction = $repeaterDefaultsAction;
         $this->repeaterDefaultsNonce  = $repeaterDefaultsNonce;
+
+        $this->templateOptions  = $templateOptions;
+        $this->requiresTemplate = $requiresTemplate;
+        $this->canReset         = $canReset;
+        $this->templateAction   = $templateAction;
+        $this->templateNonce    = $templateNonce;
+        $this->resetAction      = $resetAction;
+        $this->resetNonce       = $resetNonce;
     }
 
     public function render() {

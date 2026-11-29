@@ -24,6 +24,7 @@ namespace MM\Meros\Tests\Unit {
             TaxonomyWordPressState::$failRegistration = false;
             TaxonomyWordPressState::$capabilities = ['read_forms', 'edit_forms'];
             TaxonomyWordPressState::$posts = [];
+            TaxonomyWordPressState::$meta = [];
             TaxonomyWordPressState::$admin = false;
             TaxonomyWordPressState::$screen = null;
         }
@@ -173,7 +174,7 @@ namespace MM\Meros\Tests\Unit {
             $this->assertFalse(TaxonomyWordPressState::$taxonomies['form-tags']['args']['show_in_menu']);
         }
 
-        public function test_form_permissions_separate_reading_from_editing_and_deny_template_creation_and_deletion(): void {
+        public function test_form_permissions_separate_reading_from_editing_and_allow_template_creation(): void {
             $provider = new FeatureProvider($this->directory);
             $template = PostTypes::checkout($provider)->makeFrom(FormTemplate::class, [
                 'args' => ['capabilities' => ['edit_posts' => 'edit_templates']],
@@ -189,7 +190,7 @@ namespace MM\Meros\Tests\Unit {
             }
 
             foreach (['create_posts', 'delete_post', 'delete_posts', 'delete_others_posts', 'delete_private_posts', 'delete_published_posts'] as $capability) {
-                $this->assertSame('do_not_allow', $template->getArg('capabilities')[$capability]);
+                $this->assertSame($capability === 'delete_post' ? 'delete_form_template' : 'edit_forms', $template->getArg('capabilities')[$capability]);
                 $this->assertSame($capability === 'delete_post' ? 'delete_form' : 'edit_forms', $form->getArg('capabilities')[$capability]);
             }
 
@@ -199,6 +200,27 @@ namespace MM\Meros\Tests\Unit {
                 'delete_terms' => 'edit_forms',
                 'assign_terms' => 'edit_forms',
             ], Taxonomies::get('form-tags')->getArg('capabilities'));
+        }
+
+        public function test_declared_templates_cannot_be_deleted_while_their_post_type_is_registered(): void {
+            $provider = new FeatureProvider($this->directory);
+            PostTypes::checkout($provider)->makeFrom(FormTemplate::class);
+            TaxonomyWordPressState::$postTypes['event'] = [];
+            TaxonomyWordPressState::$posts = [
+                10 => (object) ['ID' => 10, 'post_type' => 'form-template'],
+                11 => (object) ['ID' => 11, 'post_type' => 'form-template'],
+                12 => (object) ['ID' => 12, 'post_type' => 'form-template'],
+            ];
+            TaxonomyWordPressState::$meta = [
+                10 => ['_meros_form_template_owner' => 'event'],
+                11 => ['_meros_form_template_owner' => 'unregistered'],
+            ];
+
+            $map = fn (int $postId): array => apply_filters('map_meta_cap', ['delete_form_template'], 'delete_post', 1, [$postId]);
+
+            $this->assertSame(['do_not_allow'], $map(10));
+            $this->assertSame(['edit_forms'], $map(11));
+            $this->assertSame(['edit_forms'], $map(12));
         }
 
         public function test_readers_cannot_bulk_edit_but_managers_can_edit_forms_and_templates(): void {
@@ -212,34 +234,23 @@ namespace MM\Meros\Tests\Unit {
                 TaxonomyWordPressState::$capabilities = ['read_forms'];
                 $this->assertSame(['export' => 'Export'], apply_filters('bulk_actions-edit-' . $postType, $actions));
                 TaxonomyWordPressState::$capabilities[] = 'edit_forms';
-                $expected = $postType === 'form-template' ? ['edit' => 'Edit', 'export' => 'Export'] : $actions;
-                $this->assertSame($expected, apply_filters('bulk_actions-edit-' . $postType, $actions));
+                $this->assertSame($actions, apply_filters('bulk_actions-edit-' . $postType, $actions));
             }
         }
 
-        public function test_template_row_actions_keep_editing_available(): void {
+        public function test_template_provider_label_is_limited_to_declared_templates(): void {
             $provider = new FeatureProvider($this->directory);
             PostTypes::checkout($provider)->makeFrom(FormTemplate::class);
-
-            $actions = ['edit' => 'Edit', 'trash' => 'Trash', 'delete' => 'Delete'];
-            $this->assertSame(['edit' => 'Edit'], apply_filters(
-                'post_row_actions',
-                $actions,
-                (object) ['post_type' => 'form-template']
-            ));
-            $this->assertSame($actions, apply_filters('post_row_actions', $actions, (object) ['post_type' => 'form']));
-        }
-
-        public function test_template_provider_label_preserves_other_states_and_ignores_other_post_types(): void {
-            $provider = new FeatureProvider($this->directory);
-            PostTypes::checkout($provider)->makeFrom(FormTemplate::class);
+            TaxonomyWordPressState::$postTypes['event'] = [];
+            TaxonomyWordPressState::$meta = [10 => ['_meros_form_template_owner' => 'event']];
             $states = ['draft' => 'Draft'];
 
             $this->assertSame([
                 'draft' => 'Draft',
                 'meros_form_template_provider' => 'Provided by theme',
-            ], apply_filters('display_post_states', $states, (object) ['post_type' => 'form-template']));
-            $this->assertSame($states, apply_filters('display_post_states', $states, (object) ['post_type' => 'form']));
+            ], apply_filters('display_post_states', $states, (object) ['ID' => 10, 'post_type' => 'form-template']));
+            $this->assertSame($states, apply_filters('display_post_states', $states, (object) ['ID' => 11, 'post_type' => 'form-template']));
+            $this->assertSame($states, apply_filters('display_post_states', $states, (object) ['ID' => 10, 'post_type' => 'form']));
         }
 
         public function test_theme_provided_form_is_only_excluded_from_the_main_forms_admin_list(): void {
@@ -343,6 +354,7 @@ namespace MM\Meros\Tests\Unit {
         public static bool $failRegistration = false;
         public static array $capabilities = [];
         public static array $posts = [];
+        public static array $meta = [];
         public static bool $admin = false;
         public static ?object $screen = null;
     }
@@ -363,6 +375,14 @@ namespace MM\Meros\App\Content {
 
     function get_post(int $id): ?object {
         return \MM\Meros\Tests\Unit\TaxonomyWordPressState::$posts[$id] ?? null;
+    }
+
+    function get_post_meta(int $id, string $key, bool $single = false): mixed {
+        return \MM\Meros\Tests\Unit\TaxonomyWordPressState::$meta[$id][$key] ?? '';
+    }
+
+    function post_type_exists(string $handle): bool {
+        return isset(\MM\Meros\Tests\Unit\TaxonomyWordPressState::$postTypes[$handle]);
     }
 }
 

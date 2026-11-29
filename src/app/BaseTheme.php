@@ -3,26 +3,35 @@
 namespace MM\Meros\App;
 
 use Illuminate\Support\Str;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Log;
+
 use MM\Meros\Contracts\Provider;
 
 use MM\Meros\Registers\Admin\SettingsContainers;
+
 use MM\Meros\Contracts\Features\Admin\Setting;
 use MM\Meros\Contracts\Features\Admin\SettingsContainer;
 use MM\Meros\Contracts\Features\Integrations\Interfaces\Mailer;
+use MM\Meros\Contracts\Features\Content\PostType;
 
 use MM\Meros\Contracts\Providers\Concerns\IsNonFrameworkProvider;
 use MM\Meros\Contracts\Providers\Concerns\IsNonPackageProvider;
 
 use MM\Meros\Contracts\Features\Data\TableCreator;
+use MM\Meros\Support\Sanitizer;
 use MM\Meros\Support\SchemaManager;
+
+use MM\Meros\App\Components\Fields\Repeater;
+use MM\Meros\App\Components\Fields\Select;
+
 
 use MM\Meros\App\Models\Migration as TrackedMigration;
 use MM\Meros\App\Models\Option;
 
-use MM\Meros\App\Components\Fields\Select;
-
 use MM\Meros\Facades\Integrations;
+use MM\Meros\Facades\Content\PostTypes;
 
 abstract class BaseTheme extends Provider {
     use IsNonFrameworkProvider, IsNonPackageProvider;
@@ -55,6 +64,8 @@ abstract class BaseTheme extends Provider {
     final public function whenConfigured(): void {
         // Adds mail-related settings to the theme's settings container.
         $this->addMailSettings();
+        // Adds API-related settings to the theme's settings container.
+        $this->addApiSettings();
         // Adds framework settings to the theme's settings container.
         $this->addMerosSettings();
 
@@ -248,6 +259,229 @@ abstract class BaseTheme extends Provider {
                 return null;
             }
         }, 10, 2);
+    }
+
+    /**
+     * Adds API settings for Meros, including API key management and scopes.
+     *
+     * @return void
+     */
+    private function addAPISettings(): void {
+        $this->settings()->add('object', function (Setting $setting) {
+            $setting->name('meros_api_keys');
+            $setting->label('Meros API Keys');
+            $setting->description('Stored Meros API keys.');
+        });
+
+        $this->settings()->add('object', function (Setting $setting) {
+            $setting->name('meros_api_keys_configuration');
+            $setting->label('Meros API Keys');
+            $setting->description('Manage your Meros API keys here.');
+            $setting->field('repeater', function (Repeater $field) {
+                $field->allowReorder(false);
+                $field->field('text', [
+                    'name'  => 'meros_api_key_label',
+                    'label' => 'Key Label'
+                ]);
+
+                $field->field('select', [
+                    'name'     => 'meros_api_key_scopes',
+                    'label'    => 'Scopes',
+                    'multiple' => true
+                ]);
+
+                $field->field('checkbox', [
+                    'name'     => 'meros_api_key_generated',
+                    'label'    => 'Generated',
+                    'toggle'   => true,
+                    'disabled' => true
+                ]);
+            });
+            $setting->section('meros-api-settings-section');
+        });
+
+        add_filter('pre_update_option_' . $this->settings()->getName(true), function ($settings, $oldSettings) {
+            return self::prepareAPIKeySettings($settings, $oldSettings);
+        }, 20, 2);
+
+        add_action('admin_init', function (): void {
+            $optionName = $this->settings()->getName(true);
+            $settings = get_option($optionName);
+            if (!is_array($settings) || !is_array($settings['meros_api_keys'] ?? null)) {
+                return;
+            }
+
+            foreach ($settings['meros_api_keys'] as $key) {
+                if (!is_string($key) || !Crypt::appearsEncrypted($key)) {
+                    // The option sanitizer normalizes array keys; use the original keys from the old option.
+                    unset($settings['meros_api_keys']);
+                    update_option($optionName, $settings);
+                    break;
+                }
+            }
+        }, 20);
+
+        add_action('admin_notices', function (): void {
+            self::renderAPIKeyNotice($this->settings()->getName(true));
+        });
+
+        /**
+         * Provides read/write options for Meros API key scopes based on available post types.
+         */
+        add_filter('meros_admin_select_options', function (array $options, string $name) {
+            if (Str::contains($name, 'meros_api_key_scopes')) {
+                $pts = PostTypes::all();
+                $options = [];
+
+                if ($pts instanceof Collection && $pts->isNotEmpty()) {
+                    $pts = $pts->mapWithKeys(fn (PostType $pt) => [$pt->getHandle() => $pt->getLabel()])->toArray();
+
+                    foreach ($pts as $key => $label) {
+                        if ($label === '') {
+                            $label = Str::title($key);
+                        }
+                        $options['read_' . $key] = 'Read ' . $label;
+                        $options['write_' . $key] = 'Write ' . $label;
+                    }
+                }
+            }
+
+            return $options;
+        }, 10, 2); // Add the filter with priority 10 and 2 arguments
+    }
+
+    /**
+     * Updates API key data as part of the same theme settings option write.
+     *
+     * @param array $settings The incoming theme settings.
+     * @param mixed $oldSettings The previous theme settings.
+     * @return array The settings with their API key data synchronized.
+     */
+    private static function prepareAPIKeySettings(array $settings, mixed $oldSettings): array {
+        $value = $settings['meros_api_keys_configuration'] ?? [];
+        if (!is_array($value)) {
+            $value = [];
+        }
+        unset($value[-1]);
+
+        $storedKeys = $settings['meros_api_keys'] ?? $oldSettings['meros_api_keys'] ?? [];
+        if (!is_array($storedKeys)) {
+            throw new \UnexpectedValueException('Stored API keys must be an array.');
+        }
+        $oldKeys = $oldSettings['meros_api_keys'] ?? null;
+        if (is_array($oldKeys) && $storedKeys === Sanitizer::sanitize($oldKeys, ['type' => 'object'])) {
+            $storedKeys = $oldKeys;
+        }
+        $newlyGeneratedKeys = [];
+
+        $labels = array_map(fn($config) => (string) ($config['meros_api_key_label'] ?? ''), $value);
+        foreach ($storedKeys as $label => $key) {
+            if (!in_array((string) $label, $labels, true)) {
+                unset($storedKeys[$label]);
+            }
+        }
+
+        if ($value !== ($oldSettings['meros_api_keys_configuration'] ?? [])) {
+            foreach ($value as $index => $config) {
+                $label = $config['meros_api_key_label'] ?? '';
+                if (!isset($storedKeys[$label])) {
+                    $storedKeys[$label] = 'meros_' . bin2hex(random_bytes(32));
+                    $newlyGeneratedKeys[] = $label;
+                }
+                $value[$index]['meros_api_key_generated'] = true;
+            }
+        }
+
+        foreach ($storedKeys as $label => $key) {
+            if (!is_string($key) || $key === '') {
+                throw new \UnexpectedValueException('Stored API keys must be non-empty strings.');
+            }
+            if (!Crypt::appearsEncrypted($key)) {
+                $storedKeys[$label] = Crypt::encryptString($key);
+            }
+        }
+
+        if ($newlyGeneratedKeys !== []) {
+            self::queueAPIKeyNotice($newlyGeneratedKeys, $storedKeys);
+        }
+
+        $settings['meros_api_keys_configuration'] = $value;
+        $settings['meros_api_keys'] = $storedKeys;
+        return $settings;
+    }
+
+    /**
+     * Queues fingerprints of newly generated keys for the current login session.
+     *
+     * @param array $labels The newly generated key labels.
+     * @param array $storedKeys The encrypted keys being saved.
+     * @return void
+     */
+    private static function queueAPIKeyNotice(array $labels, array $storedKeys): void {
+        $userId = get_current_user_id();
+        $token = wp_get_session_token();
+        if ($userId <= 0 || $token === '' || !current_user_can('manage_options')) {
+            throw new \RuntimeException('API keys can only be generated in an authorized admin session.');
+        }
+
+        $transient = 'meros_api_keys_' . hash('sha256', $userId . ':' . $token);
+        $pending = get_transient($transient);
+        $pending = is_array($pending) ? $pending : [];
+        foreach ($labels as $label) {
+            $pending[$label] = hash('sha256', $storedKeys[$label]);
+        }
+
+        if (!set_transient($transient, $pending, 3600)) {
+            throw new \RuntimeException('Could not prepare the one-time API key notice.');
+        }
+    }
+
+    /**
+     * Displays and consumes the current session's saved API keys on the settings page.
+     *
+     * @param string $optionName The theme settings option name.
+     * @return void
+     */
+    private static function renderAPIKeyNotice(string $optionName): void {
+        if (($_GET['page'] ?? '') !== 'meros-theme-settings' || !current_user_can('manage_options')) {
+            return;
+        }
+
+        $userId = get_current_user_id();
+        $token = wp_get_session_token();
+        if ($userId <= 0 || $token === '') {
+            return;
+        }
+
+        $transient = 'meros_api_keys_' . hash('sha256', $userId . ':' . $token);
+        $pending = get_transient($transient);
+        if (!is_array($pending) || $pending === []) {
+            return;
+        }
+
+        $settings = get_option($optionName);
+        $storedKeys = is_array($settings) ? ($settings['meros_api_keys'] ?? []) : [];
+        $keys = [];
+        foreach ($pending as $label => $fingerprint) {
+            $encrypted = $storedKeys[$label] ?? null;
+            if (is_string($encrypted) && is_string($fingerprint) && hash_equals($fingerprint, hash('sha256', $encrypted))) {
+                $keys[$label] = Crypt::decryptString($encrypted);
+            }
+        }
+
+        if (!delete_transient($transient)) {
+            throw new \RuntimeException('Could not consume the one-time API key notice.');
+        }
+
+        if ($keys === []) {
+            return;
+        }
+
+        echo '<div class="notice notice-success"><p>Save these API keys somewhere safe. They will not be shown again.</p><ul>';
+        foreach ($keys as $label => $key) {
+            echo '<li><strong>' . esc_html((string) $label) . ':</strong> <code>' . esc_html($key) . '</code></li>';
+        }
+        echo '</ul></div>';
     }
 
     /**

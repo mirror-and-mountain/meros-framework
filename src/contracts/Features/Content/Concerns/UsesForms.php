@@ -48,6 +48,21 @@ trait UsesForms {
     public const FORM_ACTIONS_META_KEY = 'form_actions';
 
     /**
+     * The post meta key under which a form's selected template key is stored.
+     */
+    public const FORM_TEMPLATE_META_KEY = '_meros_form_template';
+
+    /**
+     * The post meta key under which a stored form template records the post type that declared it.
+     */
+    public const FORM_TEMPLATE_OWNER_META_KEY = '_meros_form_template_owner';
+
+    /**
+     * The post meta key under which a stored form template records the name it was declared with.
+     */
+    public const FORM_TEMPLATE_NAME_META_KEY = '_meros_form_template_name';
+
+    /**
      * Indicates whether the post type has a form type associated with it.
      *
      * @var boolean
@@ -62,36 +77,52 @@ trait UsesForms {
     private bool $usesFormBuilder = false;
 
     /**
-     * The configurable form template associated with the post type.
+     * The names of all form templates declared by the post type, in declaration order.
      *
-     * @var FormTemplate|null
+     * @var array<int, string>
      */
-    private FormTemplate|null $configurableFormTemplate = null;
-
-    private ?string $configurableFormTemplateName = null;
-
-    private bool $storedFormTemplateLookupDone = false;
-
-    private ?FormTemplate $resolvedStoredFormTemplate = null;
+    private array $formTemplateNames = [];
 
     /**
-     * The form component template associated with the post type.
+     * The configurable form templates declared by the post type, keyed by template name.
+     * Values are null until the stored template has been resolved.
      *
-     * @var FormComponent|null
+     * @var array<string, FormTemplate|null>
      */
-    private FormComponent|null $componentFormTemplate = null;
+    private array $configurableFormTemplates = [];
 
     /**
-     * If the template has an associated FormComponent template, this array stores its actions.
+     * The template names whose stored FormTemplate has already been looked up.
      *
-     * @var array
+     * @var array<string, bool>
+     */
+    private array $storedFormTemplateLookups = [];
+
+    /**
+     * Cached lookups of templates created in WP Admin, keyed by template post ID.
+     *
+     * @var array<int, FormTemplate|null>
+     */
+    private array $genericFormTemplateLookups = [];
+
+    /**
+     * The form component templates declared by the post type, keyed by template name.
+     *
+     * @var array<string, FormComponent>
+     */
+    private array $componentFormTemplates = [];
+
+    /**
+     * The actions provided alongside each FormComponent template, keyed by template name.
+     *
+     * @var array<string, array>
      */
     private array $formComponentActions = [];
 
     /**
-     * If the template has an associated FormComponent template, this array stores its settings.
+     * The settings provided alongside each FormComponent template, keyed by template name.
      *
-     * @var array
+     * @var array<string, array>
      */
     private array $formComponentSettings = [];
 
@@ -176,7 +207,7 @@ trait UsesForms {
 
         // Remove form capability if no template is associated with the post type.
         add_action("meros_after_post_type_configured_{$this->getHandle()}", function () {
-            if ($this->hasForm && $this->componentFormTemplate === null) {
+            if ($this->hasForm && $this->formTemplateNames === []) {
                 $this->hasForm = false;
             }
         });
@@ -201,81 +232,308 @@ trait UsesForms {
         // Register the form builder once the framework is booted.
         add_action('meros_framework_booted', function() {
             if ($this->hasForm && $this->usesFormBuilder) {
-                $this->formBuilder()->register(
-                    $this->getFormTemplateSettings(), 
-                    $this->getFormTemplateActions()
-                );
+                $this->formBuilder()->register();
             }
         });
         return $this;
     }
 
     /**
-     * Returns whether the post type has a configurable form template associated with it.
+     * Returns whether the template used by the given post is a stored, configurable template.
+     *
+     * @param integer|null $postId The post whose template should be checked, or null for the post type's default template.
      *
      * @return boolean
      */
-    public function hasConfigurableFormTemplate(): bool {
-        return $this->getConfigurableFormTemplate() instanceof FormTemplate;
+    public function hasConfigurableFormTemplate(?int $postId = null): bool {
+        return $this->getConfigurableFormTemplate($postId) instanceof FormTemplate;
     }
 
     /**
-     * Returns whether the post type has a component form template associated with it.
+     * Returns whether the template used by the given post provides a component form template.
+     *
+     * @param integer|null $postId The post whose template should be checked, or null for the post type's default template.
      *
      * @return boolean
      */
-    public function hasComponentFormTemplate(): bool {
-        return $this->componentFormTemplate instanceof FormComponent;
+    public function hasComponentFormTemplate(?int $postId = null): bool {
+        return $this->getComponentFormTemplate($postId) instanceof FormComponent;
     }
 
     /**
-     * Returns whether the post type has any form template associated with it.
+     * Returns whether the given post uses a form template.
+     *
+     * @param integer|null $postId The post whose template should be checked, or null for the post type's default template.
      *
      * @return boolean
      */
-    public function hasFormTemplate(): bool {
-        return $this->hasConfigurableFormTemplate() || $this->hasComponentFormTemplate();
+    public function hasFormTemplate(?int $postId = null): bool {
+        return $this->__resolvePostFormTemplate($postId) !== null;
     }
 
     /**
-     * Returns the form template associated with the post type, if any.
-     * 
-     * @param string $type The type of form template to retrieve ('default', 'configurable', 'component').
+     * Returns the form template used by the given post, if any.
+     *
+     * @param string       $type   The type of form template to retrieve ('default', 'configurable', 'component').
+     * @param integer|null $postId The post whose template should be returned, or null for the post type's default template.
      *
      * @return FormTemplate|FormComponent|null
      */
-    public function getFormTemplate(string $type = 'default'): FormTemplate|FormComponent|null {
-        if ($type === 'default') {
-            return $this->getConfigurableFormTemplate() ?? $this->getComponentFormTemplate();
-        }
-
-        if ($type === 'configurable') {
-            return $this->getConfigurableFormTemplate();
-        }
-
-        if ($type === 'component') {
-            return $this->getComponentFormTemplate();
-        }
-
-        return null;
+    public function getFormTemplate(string $type = 'default', ?int $postId = null): FormTemplate|FormComponent|null {
+        return match ($type) {
+            'default'      => $this->getConfigurableFormTemplate($postId) ?? $this->getComponentFormTemplate($postId),
+            'configurable' => $this->getConfigurableFormTemplate($postId),
+            'component'    => $this->getComponentFormTemplate($postId),
+            default        => null,
+        };
     }
 
     /**
-     * Returns the configurable form template associated with the post type, if any.
+     * Returns the stored, configurable form template used by the given post, if any.
+     *
+     * @param integer|null $postId The post whose template should be returned, or null for the post type's default template.
      *
      * @return FormTemplate|null
      */
-    public function getConfigurableFormTemplate(): FormTemplate|null {
-        return $this->resolveStoredFormTemplate();
+    public function getConfigurableFormTemplate(?int $postId = null): ?FormTemplate {
+        return $this->__resolvePostFormTemplate($postId)['post'] ?? null;
     }
 
     /**
-     * Returns the component form template associated with the post type, if any.
+     * Returns the component form template used by the given post, if any.
+     *
+     * @param integer|null $postId The post whose template should be returned, or null for the post type's default template.
      *
      * @return FormComponent|null
      */
-    public function getComponentFormTemplate(): FormComponent|null {
-        return $this->componentFormTemplate;
+    public function getComponentFormTemplate(?int $postId = null): ?FormComponent {
+        return $this->__resolvePostFormTemplate($postId)['component'] ?? null;
+    }
+
+    /**
+     * Returns the names of the form templates declared by the post type, in declaration order.
+     *
+     * @return array<int, string>
+     */
+    public function getDeclaredFormTemplateNames(): array {
+        return $this->formTemplateNames;
+    }
+
+    /**
+     * Returns the form templates that a post of this type may start from.
+     *
+     * Post types that declare templates may only use their declared templates. The generic form
+     * post type may otherwise use any published template that does not belong to another post type.
+     *
+     * @return array<string, string> Template titles keyed by template key.
+     */
+    public function getAvailableFormTemplates(): array {
+        if ($this instanceof TemplateCPT) {
+            return [];
+        }
+
+        $templates = [];
+        foreach ($this->formTemplateNames as $name) {
+            $template = $this->__resolveFormTemplate($name);
+            if ($template !== null) {
+                $templates[$name] = $template['title'];
+            }
+        }
+
+        if ($this->formTemplateNames !== [] || !($this instanceof FormCPT)) {
+            return $templates;
+        }
+
+        foreach ($this->__getGenericStoredFormTemplates() as $template) {
+            $templates[(string) $template->ID] = $template->post_title !== ''
+                ? $template->post_title
+                : "Template #{$template->ID}";
+        }
+
+        return $templates;
+    }
+
+    /**
+     * Returns the key of the form template used by the given post.
+     *
+     * Falls back to the post type's only declared template when the post has no valid selection.
+     *
+     * @param integer|null $postId The post whose template key should be returned, or null for the post type's default template.
+     *
+     * @return string|null
+     */
+    public function getSelectedFormTemplateKey(?int $postId = null): ?string {
+        if ($this instanceof TemplateCPT) {
+            return null;
+        }
+
+        if ($postId !== null && $postId > 0) {
+            $key = get_post_meta($postId, self::FORM_TEMPLATE_META_KEY, true);
+            if (!is_scalar($key) || (string) $key === '') {
+                $key = $this->__getLegacyFormTemplateKey($postId);
+            }
+
+            if (is_scalar($key) && (string) $key !== '' && $this->__resolveFormTemplate((string) $key) !== null) {
+                return (string) $key;
+            }
+        }
+
+        return count($this->formTemplateNames) === 1 ? $this->formTemplateNames[0] : null;
+    }
+
+    /**
+     * Associates the given post with one of the post type's available form templates.
+     *
+     * The template's actions are copied to the post unless the post already has stored actions.
+     *
+     * @param integer $postId The post to associate with the template.
+     * @param string  $key    The key of the template, as returned by getAvailableFormTemplates().
+     *
+     * @return boolean Whether the template was associated with the post.
+     */
+    public function selectFormTemplate(int $postId, string $key): bool {
+        if (!array_key_exists($key, $this->getAvailableFormTemplates())) {
+            return false;
+        }
+
+        update_post_meta($postId, self::FORM_TEMPLATE_META_KEY, $key);
+        $this->__copyFormTemplateActions($postId);
+
+        return true;
+    }
+
+    /**
+     * For internal use only.
+     *
+     * Retrieves the template key recorded in the host settings of posts saved before
+     * template selections were stored separately.
+     *
+     * @param integer $postId
+     *
+     * @return string|null
+     */
+    private function __getLegacyFormTemplateKey(int $postId): ?string {
+        if ($this instanceof FormCPT || !($this instanceof FormHost)) {
+            return null;
+        }
+
+        $settings = get_post_meta($postId, $this->__getFormSettingsMetaKey('host', true), true);
+        $key = is_array($settings) ? ($settings['form_template'] ?? null) : null;
+
+        return is_string($key) && $key !== '' ? $key : null;
+    }
+
+    /**
+     * For internal use only.
+     *
+     * Resolves the template used by the given post.
+     *
+     * @param integer|null $postId The post whose template should be resolved, or null for the post type's default template.
+     *
+     * @return array{key: string, post: FormTemplate|null, component: FormComponent|null, name: string, title: string, description: string, actions: array, settings: array}|null
+     */
+    private function __resolvePostFormTemplate(?int $postId): ?array {
+        $key = $this->getSelectedFormTemplateKey($postId);
+        return $key === null ? null : $this->__resolveFormTemplate($key);
+    }
+
+    /**
+     * For internal use only.
+     *
+     * Resolves a template key into a description of the template. Declared template names resolve to
+     * their stored and/or component templates; for the generic form post type, numeric keys resolve
+     * to published templates created in WP Admin.
+     *
+     * @param string $key
+     *
+     * @return array{key: string, post: FormTemplate|null, component: FormComponent|null, name: string, title: string, description: string, actions: array, settings: array}|null
+     */
+    private function __resolveFormTemplate(string $key): ?array {
+        if (in_array($key, $this->formTemplateNames, true)) {
+            $post = array_key_exists($key, $this->configurableFormTemplates)
+                ? $this->__resolveStoredFormTemplate($key)
+                : null;
+            $component = $this->componentFormTemplates[$key] ?? null;
+
+            if ($post === null && $component === null) {
+                return null;
+            }
+
+            return [
+                'key'         => $key,
+                'post'        => $post,
+                'component'   => $component,
+                'name'        => $post?->post_name ?? $component->getName(),
+                'title'       => $post?->post_title ?? ($component->getTitle() ?: Str::title(Str::replace('-', ' ', $key))),
+                'description' => $post?->post_content ?? $component->getDescription(),
+                'actions'     => $this->formComponentActions[$key] ?? [],
+                'settings'    => $this->formComponentSettings[$key] ?? [],
+            ];
+        }
+
+        if (!($this instanceof FormCPT) || $this->formTemplateNames !== [] || !ctype_digit($key)) {
+            return null;
+        }
+
+        $post = $this->__findGenericStoredFormTemplate((int) $key);
+        if ($post === null) {
+            return null;
+        }
+
+        return [
+            'key'         => $key,
+            'post'        => $post,
+            'component'   => null,
+            'name'        => $post->post_name,
+            'title'       => $post->post_title,
+            'description' => $post->post_content,
+            'actions'     => [],
+            'settings'    => [],
+        ];
+    }
+
+    /**
+     * For internal use only.
+     *
+     * Retrieves the published templates that are not owned by a post type other than this one.
+     *
+     * @return array<int, FormTemplate>
+     */
+    private function __getGenericStoredFormTemplates(): array {
+        return FormTemplate::where('post_status', 'publish')
+            ->whereDoesntHave('meta', function ($query) {
+                $query->where('meta_key', self::FORM_TEMPLATE_OWNER_META_KEY)
+                    ->whereNotIn('meta_value', ['', $this->getHandle()]);
+            })
+            ->orderBy('post_title')
+            ->get()
+            ->all();
+    }
+
+    /**
+     * For internal use only.
+     *
+     * Retrieves a published template that is not owned by a post type other than this one.
+     *
+     * @param integer $templateId
+     *
+     * @return FormTemplate|null
+     */
+    private function __findGenericStoredFormTemplate(int $templateId): ?FormTemplate {
+        if (!array_key_exists($templateId, $this->genericFormTemplateLookups)) {
+            $template = FormTemplate::where('ID', $templateId)
+                ->where('post_status', 'publish')
+                ->first();
+            $owner = $template instanceof FormTemplate
+                ? (string) get_post_meta($template->ID, self::FORM_TEMPLATE_OWNER_META_KEY, true)
+                : '';
+
+            $this->genericFormTemplateLookups[$templateId] = $template instanceof FormTemplate && in_array($owner, ['', $this->getHandle()], true)
+                ? $template
+                : null;
+        }
+
+        return $this->genericFormTemplateLookups[$templateId];
     }
 
     // =========================================================================
@@ -285,7 +543,8 @@ trait UsesForms {
     /**
      * Associates a configurable form template with the post type.
      *
-     * A configurable template allows stores a FormTemplate instance associated with the post type for future use.
+     * A configurable template is stored as a FormTemplate post which can be edited in WP Admin.
+     * Post types may declare multiple templates; each must have a unique name.
      *
      * @param string                     $templateName
      * @param FormComponent|Closure|null $componentTemplate
@@ -302,8 +561,11 @@ trait UsesForms {
     ): static {
         return $this->__withTemplate($templateName, $componentTemplate, true, $actions, $settings);
     }
+
     /**
      * Associates a standard FormComponent template with the post type.
+     *
+     * Post types may declare multiple templates; each must have a unique name.
      *
      * @param string                     $templateName
      * @param FormComponent|Closure|null $componentTemplate
@@ -339,36 +601,44 @@ trait UsesForms {
         array $actions = [],
         array $settings = [],
     ): static {
-        if ($this instanceof FormTemplate) {
+        if ($this instanceof TemplateCPT) {
             throw new \LogicException('Cannot associate a form template with a FormTemplate instance.');
+        }
+
+        $name = Str::slug($templateName);
+        if ($name === '') {
+            throw new \InvalidArgumentException('Form template names must contain at least one alphanumeric character.');
+        }
+
+        if (in_array($name, $this->formTemplateNames, true)) {
+            throw new \LogicException("Form template '{$name}' has already been associated with this post type.");
         }
 
         if ($componentTemplate instanceof Closure) {
             $componentTemplate = $this->makeItem(FormComponent::class, $componentTemplate);
         }
 
-        if ($isConfigurable) {
-            $this->configurableFormTemplateName = Str::slug($templateName);
+        $this->formTemplateNames[] = $name;
+
+        if ($componentTemplate instanceof FormComponent) {
+            $this->componentFormTemplates[$name] = $componentTemplate;
+            $this->formComponentActions[$name]   = $actions;
+            $this->formComponentSettings[$name]  = $settings;
         }
 
-        // Create missing configurable templates only when editing in wp admin.
-        if ($isConfigurable && (Context::isEditingPostType($this->getHandle()) || Context::isEditingPostType('form-template'))) {
-            $this->configurableFormTemplate = $this->__getStoredFormTemplate(
-                $templateName, 
-                $componentTemplate,
-                $actions,
-                $settings
-            );
-            if ($componentTemplate instanceof FormComponent) {
-                $this->componentFormTemplate = $componentTemplate;
-                $this->formComponentActions  = $actions;
-                $this->formComponentSettings = $settings;
-            }
+        if ($isConfigurable) {
+            $this->configurableFormTemplates[$name] = null;
 
-        } else {
-            $this->componentFormTemplate = $componentTemplate;
-            $this->formComponentActions  = $actions;
-            $this->formComponentSettings = $settings;
+            // Create missing configurable templates only when editing in wp admin.
+            if (Context::isEditingPostType($this->getHandle()) || Context::isEditingPostType('form-template')) {
+                $this->configurableFormTemplates[$name] = $this->__getStoredFormTemplate(
+                    $name,
+                    $componentTemplate,
+                    $actions,
+                    $settings
+                );
+                $this->storedFormTemplateLookups[$name] = true;
+            }
         }
 
         return $this;
@@ -377,10 +647,10 @@ trait UsesForms {
     /**
      * For internal use only.
      * 
-     * Retrieves the stored form template for the post type.
-     * If a template is provided and no stored template exists, it will create one.
+     * Retrieves the stored form template declared with the given name.
+     * If no stored template exists, it will create one.
      *
-     * @param string             $name              The name of the form template.
+     * @param string             $name              The formatted (slug) name of the form template.
      * @param FormComponent|null $componentTemplate The form component template, if any.
      * @param array              $actions           The actions to be associated with the form template.
      * @param array              $settings          The settings to be associated with the form template.
@@ -393,23 +663,8 @@ trait UsesForms {
         array $actions = [],
         array $settings = []
     ): FormTemplate {
-        if ($this->configurableFormTemplate instanceof FormTemplate) {
-            return $this->configurableFormTemplate;
-        }
-
-        $formattedName = Str::slug($name);
-
-        $template = FormTemplate::where('post_type', 'form-template')
-            ->where('post_name', $formattedName)
-            ->where('post_status', 'publish')
-            ->first();
-
-        if ($template instanceof FormTemplate) {
-            return $template;
-        }
-
-        return $this->__makeStoredFormTemplate(
-            $formattedName, 
+        return $this->__findStoredFormTemplate($name) ?? $this->__makeStoredFormTemplate(
+            $name, 
             $componentTemplate, 
             $actions, 
             $settings
@@ -418,8 +673,84 @@ trait UsesForms {
 
     /**
      * For internal use only.
+     *
+     * Resolves and caches the stored form template declared with the given name.
+     *
+     * @param string $name The formatted (slug) name of the form template.
+     *
+     * @return FormTemplate|null
+     */
+    private function __resolveStoredFormTemplate(string $name): ?FormTemplate {
+        if (!($this->storedFormTemplateLookups[$name] ?? false)) {
+            $this->configurableFormTemplates[$name] = $this->__findStoredFormTemplate($name);
+            $this->storedFormTemplateLookups[$name] = true;
+        }
+
+        return $this->configurableFormTemplates[$name] ?? null;
+    }
+
+    /**
+     * For internal use only.
+     *
+     * Finds the published template that this post type declared with the given name.
+     *
+     * @param string $name The formatted (slug) name of the form template.
+     *
+     * @return FormTemplate|null
+     */
+    private function __findStoredFormTemplate(string $name): ?FormTemplate {
+        $template = FormTemplate::where('post_status', 'publish')
+            ->whereHas('meta', function ($query) {
+                $query->where('meta_key', self::FORM_TEMPLATE_OWNER_META_KEY)
+                    ->where('meta_value', $this->getHandle());
+            })
+            ->whereHas('meta', function ($query) use ($name) {
+                $query->where('meta_key', self::FORM_TEMPLATE_NAME_META_KEY)
+                    ->where('meta_value', $name);
+            })
+            ->orderBy('ID')
+            ->first();
+
+        if ($template instanceof FormTemplate) {
+            return $template;
+        }
+
+        // Templates provisioned before ownership was recorded are claimed by the declaring post type.
+        $template = FormTemplate::where('post_name', $name)
+            ->where('post_status', 'publish')
+            ->whereDoesntHave('meta', function ($query) {
+                $query->where('meta_key', self::FORM_TEMPLATE_OWNER_META_KEY);
+            })
+            ->orderBy('ID')
+            ->first();
+
+        if (!($template instanceof FormTemplate)) {
+            return null;
+        }
+
+        $this->__claimStoredFormTemplate($template->ID, $name);
+        return $template;
+    }
+
+    /**
+     * For internal use only.
+     *
+     * Records this post type as the owner of a stored form template.
+     *
+     * @param integer $templateId The ID of the stored form template.
+     * @param string  $name       The formatted (slug) name the template was declared with.
+     *
+     * @return void
+     */
+    private function __claimStoredFormTemplate(int $templateId, string $name): void {
+        update_post_meta($templateId, self::FORM_TEMPLATE_OWNER_META_KEY, $this->getHandle());
+        update_post_meta($templateId, self::FORM_TEMPLATE_NAME_META_KEY, $name);
+    }
+
+    /**
+     * For internal use only.
      * 
-     * Creates and stores a form template as a Post if it doesn't already exist.
+     * Creates and stores a form template as a Post owned by this post type.
      *
      * @param string             $formattedName     The formatted (slug) name of the form template.
      * @param FormComponent|null $componentTemplate The form component template to use for creating the form template.
@@ -449,8 +780,8 @@ trait UsesForms {
         $time = current_time('mysql');
         $gmtTime = current_time('mysql', 1);
 
-        FormTemplate::create([
-            'post_name'         => $formattedName,
+        $storedTemplate = FormTemplate::create([
+            'post_name'         => wp_unique_post_slug($formattedName, 0, 'publish', 'form-template', 0),
             'post_title'        => $templateTitle,
             'post_content'      => $templateDescription,
             'post_status'       => 'publish',
@@ -460,21 +791,18 @@ trait UsesForms {
             'post_modified_gmt' => $gmtTime
         ]);
 
-        $storedTemplate = FormTemplate::where('post_type', 'form-template')
-            ->where('post_name', $formattedName)
-            ->where('post_status', 'publish')
-            ->first();
+        $this->__claimStoredFormTemplate($storedTemplate->ID, $formattedName);
 
-        if ($storedTemplate instanceof FormTemplate && $componentTemplate instanceof FormComponent) {
+        if ($componentTemplate instanceof FormComponent) {
             $structure = $componentTemplate->serialize('storage');
             update_post_meta($storedTemplate->ID, self::FORM_STRUCTURE_META_KEY, $structure);
         }
 
-        if ($storedTemplate instanceof FormTemplate && !empty($actions)) {
+        if (!empty($actions)) {
             update_post_meta($storedTemplate->ID, self::FORM_ACTIONS_META_KEY, $actions);
         }
 
-        if ($storedTemplate instanceof FormTemplate && !empty($settings)) {
+        if (!empty($settings)) {
             update_post_meta($storedTemplate->ID, $this->__getFormSettingsMetaKey('template', true), $settings);
         }
 
@@ -506,7 +834,252 @@ trait UsesForms {
      */
     private function __configureFormActionsControls(): void {
         $controls = new FlowControls($this)->getControls()->getId();
-        $this->fields($controls);
+        $container = $this->fields($controls);
+
+        if ($this instanceof TemplateCPT) {
+            return;
+        }
+
+        add_action('add_meta_boxes_' . $this->getHandle(), function ($post) use ($container) {
+            if ($post instanceof \WP_Post) {
+                $this->__prepareFormActionsMetaBox($post, $container);
+            }
+        }, 20);
+
+        // Runs after the actions container has saved its submitted value.
+        add_action('save_post_' . $this->getHandle(), function ($postId) use ($container) {
+            $this->__saveFormActions((int) $postId, $container);
+        }, 20);
+    }
+
+    /**
+     * For internal use only.
+     *
+     * Prepares the form actions meta box for the given post. When the post's template locks its
+     * actions, the editor is replaced with a read-only list of the template's actions. Otherwise,
+     * a post without stored actions starts with a copy of its template's actions.
+     *
+     * @param \WP_Post          $post      The post being edited.
+     * @param PostMetaContainer $container The container used to edit form actions.
+     *
+     * @return void
+     */
+    private function __prepareFormActionsMetaBox(\WP_Post $post, PostMetaContainer $container): void {
+        if (!$this->hasFormTemplate($post->ID)) {
+            return;
+        }
+
+        if ($this->areFormActionsLocked($post->ID)) {
+            foreach (['normal', 'advanced', 'side'] as $context) {
+                remove_meta_box($container->getName(true) . '_meta_box', $this->getHandle(), $context);
+            }
+
+            add_meta_box(
+                '_meros_form_actions_locked_meta_box',
+                'Form Actions',
+                function () use ($post) {
+                    echo $this->__renderLockedFormActions($post->ID);
+                },
+                $this->getHandle(),
+                'advanced'
+            );
+            return;
+        }
+
+        if ($this->__hasStoredFormActions($post->ID)) {
+            return;
+        }
+
+        $item = $container->getItems(true)->first(function ($item) {
+            return $item instanceof PostMeta && $item->getName() === self::FORM_ACTIONS_META_KEY;
+        });
+
+        if ($item instanceof PostMeta) {
+            $stored = $this->__toStoredFormActions($this->getFormTemplateActions(false, $post->ID), $post->ID);
+            $item->default($stored[self::FORM_ACTIONS_META_KEY]);
+        }
+    }
+
+    /**
+     * For internal use only.
+     *
+     * Keeps the stored actions of a post consistent with its template after it is saved. Locked
+     * actions are replaced with a copy of the template's actions; otherwise an actions editor
+     * submitted without rows is stored as an explicit empty list so that it does not fall back
+     * to the template's actions.
+     *
+     * @param integer           $postId    The ID of the saved post.
+     * @param PostMetaContainer $container The container used to edit form actions.
+     *
+     * @return void
+     */
+    private function __saveFormActions(int $postId, PostMetaContainer $container): void {
+        if ((defined('DOING_AUTOSAVE') && DOING_AUTOSAVE) || wp_is_post_revision($postId)) {
+            return;
+        }
+
+        if ($this->areFormActionsLocked($postId)) {
+            $this->__copyFormTemplateActions($postId, true);
+            return;
+        }
+
+        $name = $container->getName(true);
+        $nonce = $_POST[$name . '_meta_box_nonce_field'] ?? null;
+
+        if (!is_string($nonce) ||
+            !$this->hasFormTemplate($postId) ||
+            !wp_verify_nonce($nonce, $name . '_meta_box_nonce') ||
+            !current_user_can('edit_post', $postId) ||
+            array_key_exists($name, $_POST)
+        ) {
+            return;
+        }
+
+        update_post_meta($postId, $name, [self::FORM_ACTIONS_META_KEY => []]);
+        delete_post_meta($postId, self::FORM_ACTIONS_META_KEY);
+    }
+
+    /**
+     * For internal use only.
+     *
+     * Renders the read-only list of actions inherited from a template that locks its actions.
+     *
+     * @param integer $postId The post whose template actions should be listed.
+     *
+     * @return string
+     */
+    private function __renderLockedFormActions(int $postId): string {
+        $title = $this->getFormTemplateTitle($postId);
+        $html = '<div class="meros-meta-box"><p>' . esc_html(sprintf(
+            'These actions are managed by the "%s" form template and cannot be changed for this form.',
+            $title !== '' ? $title : $this->getFormTemplateName($postId)
+        )) . '</p>';
+
+        $actions = $this->getFormTemplateActions(false, $postId);
+        if ($actions === []) {
+            return $html . '<p><em>' . esc_html('The template does not define any actions.') . '</em></p></div>';
+        }
+
+        $html .= '<ol>';
+        foreach ($actions as $action) {
+            $name = is_array($action) && is_string($action['action'] ?? null) ? $action['action'] : '';
+            $label = is_array($action) && is_string($action['action_label'] ?? null) && $action['action_label'] !== ''
+                ? $action['action_label']
+                : $name;
+
+            $html .= '<li><strong>' . esc_html($label) . '</strong>';
+            if ($name !== '' && $name !== $label) {
+                $html .= ' <code>' . esc_html($name) . '</code>';
+            }
+            $html .= '</li>';
+        }
+
+        return $html . '</ol></div>';
+    }
+
+    /**
+     * Returns whether the template used by the given post prevents the post from overriding its actions.
+     *
+     * Templates lock their actions when their 'allow_actions_overrides' setting is disabled. Posts using
+     * such a template always run the template's actions.
+     *
+     * @param integer|null $postId The post whose template should be checked, or null for the post type's default template.
+     *
+     * @return boolean
+     */
+    public function areFormActionsLocked(?int $postId = null): bool {
+        if ($this instanceof TemplateCPT || $this->__resolvePostFormTemplate($postId) === null) {
+            return false;
+        }
+
+        $allowed = $this->getFormTemplateSettings(false, $postId)['allow_actions_overrides'] ?? null;
+        if ($allowed === null) {
+            return false;
+        }
+
+        return filter_var($allowed, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === false;
+    }
+
+    /**
+     * For internal use only.
+     *
+     * Returns whether the given post has stored form actions, including an explicit empty list.
+     *
+     * @param integer $postId
+     *
+     * @return boolean
+     */
+    private function __hasStoredFormActions(int $postId): bool {
+        return metadata_exists('post', $postId, '_meros_' . self::FORM_ACTIONS_META_KEY) ||
+            metadata_exists('post', $postId, self::FORM_ACTIONS_META_KEY);
+    }
+
+    /**
+     * For internal use only.
+     *
+     * Copies the actions of the template used by the given post into the post's stored actions.
+     *
+     * @param integer $postId    The post to copy the actions to.
+     * @param boolean $overwrite Whether to replace actions already stored on the post.
+     *
+     * @return boolean Whether the actions were copied.
+     */
+    private function __copyFormTemplateActions(int $postId, bool $overwrite = false): bool {
+        if ($this instanceof TemplateCPT || $this->__resolvePostFormTemplate($postId) === null) {
+            return false;
+        }
+
+        if (!$overwrite && $this->__hasStoredFormActions($postId)) {
+            return false;
+        }
+
+        $actions = $this->getFormTemplateActions(true, $postId);
+        if ($actions === [] && !$overwrite) {
+            return false;
+        }
+
+        update_post_meta(
+            $postId,
+            '_meros_' . self::FORM_ACTIONS_META_KEY,
+            wp_slash($this->__toStoredFormActions($actions, $postId))
+        );
+        delete_post_meta($postId, self::FORM_ACTIONS_META_KEY);
+
+        return true;
+    }
+
+    /**
+     * For internal use only.
+     *
+     * Converts parsed form actions into the format stored by the form actions editor, so that
+     * copied actions can be edited by the post they are copied to.
+     *
+     * @param array   $actions The parsed actions, as returned by getFormActions().
+     * @param integer $postId  The post the actions will be stored on.
+     *
+     * @return array{form_actions: array<int, array>}
+     */
+    private function __toStoredFormActions(array $actions, int $postId): array {
+        $rows = [];
+
+        foreach (array_values($actions) as $index => $action) {
+            if (!is_array($action) || !is_string($action['action'] ?? null) || $action['action'] === '') {
+                continue;
+            }
+
+            $uniqueId = $action['action_unique_id'] ?? null;
+            $formData = $action;
+            unset($formData['action'], $formData['action_unique_id'], $formData['post_id'], $formData['__form_data']);
+
+            $rows[] = [
+                'action'           => $action['action'],
+                'action_unique_id' => is_string($uniqueId) && $uniqueId !== '' ? $uniqueId : $action['action'] . '_' . $index,
+                'post_id'          => (string) $postId,
+                '__form_data'      => wp_json_encode($formData),
+            ];
+        }
+
+        return [self::FORM_ACTIONS_META_KEY => $rows];
     }
 
     // =========================================================================
@@ -545,16 +1118,17 @@ trait UsesForms {
             return;
         }
 
-        $templateSettings = $this->hasFormTemplate() ? array_merge($this->getFormTemplateSettings(), [
-            'template_name' => $this->getFormTemplateName(),
-            'template_title' => $this->getFormTemplateTitle(),
-            'template_description' => $this->getFormTemplateDescription()
+        $postId = $this->__getContextPostId();
+        $templateSettings = $this->hasFormTemplate($postId) ? array_merge($this->getFormTemplateSettings(false, $postId), [
+            'template_name' => $this->getFormTemplateName($postId),
+            'template_title' => $this->getFormTemplateTitle($postId),
+            'template_description' => $this->getFormTemplateDescription($postId)
         ]) : [];
 
         $controls = new FormHostSettingsControls($templateSettings)->getControls()->getId();
         $this->fields($controls);
 
-        $template = $this->getConfigurableFormTemplate();
+        $template = $this->getConfigurableFormTemplate($postId);
         if ($template instanceof FormTemplate) {
             $container = $this->getContainer('form_host_settings');
             if ($container instanceof PostMetaContainer) {
@@ -563,7 +1137,7 @@ trait UsesForms {
                 });
 
                 if ($formTemplateName instanceof PostMeta) {
-                    $formTemplateName->default($template->post_name);
+                    $formTemplateName->default($this->getSelectedFormTemplateKey($postId));
                 }
 
                 $formTemplateId = $container->getItems(true)->firstWhere(function (PostMeta $item) {
@@ -576,6 +1150,22 @@ trait UsesForms {
             }
         }
             
+    }
+
+    /**
+     * For internal use only.
+     *
+     * Returns the ID of the post of this type being edited or saved in WP Admin, if any.
+     * Used to resolve the per-post template when configuring settings controls at boot.
+     *
+     * @return integer|null
+     */
+    private function __getContextPostId(): ?int {
+        $postId = filter_var(Context::params()['post'] ?? $_POST['post_ID'] ?? null, FILTER_VALIDATE_INT);
+
+        return is_int($postId) && $postId > 0 && get_post_type($postId) === $this->getHandle()
+            ? $postId
+            : null;
     }
 
     // =========================================================================
@@ -618,103 +1208,96 @@ trait UsesForms {
     }
 
     /**
-     * Retrieves the form structure for the given post ID, or the template if no post ID is provided.
+     * Retrieves the form structure for the given post ID, or the default template's structure if no post ID is provided.
      *
      * @param integer|null $postId
+     * @param boolean      $refresh
      *
      * @return array
      */
     public function getFormStructure(?int $postId = null, bool $refresh = false): array {
-        if ($postId === null) {
-            return $this->getFormTemplateStructure($refresh);
-        }
-
-        else if ($postId !== null) {
+        if ($postId !== null) {
             $data = $this->inspect($postId, $refresh);
             if (array_key_exists(self::FORM_STRUCTURE_META_KEY, $data)) {
                 return $data[self::FORM_STRUCTURE_META_KEY];
             }
-
-            return $this->getFormTemplateStructure($refresh);
         }
 
-        return [];
+        return $this->getFormTemplateStructure($refresh, $postId);
     }
 
     /**
-     * Helper to retrieve the form structure from a template, if one exists.
+     * Helper to retrieve the form structure from the template used by the given post, if one exists.
      *
-     * @param boolean $refresh
+     * @param boolean      $refresh
+     * @param integer|null $postId The post whose template should be used, or null for the post type's default template.
      *
      * @return array
      */
-    public function getFormTemplateStructure(bool $refresh = false): array {
-        $template = $this->resolveStoredFormTemplate();
-        if ($template instanceof FormTemplate) {
-            $data = $this->inspect($template->ID, $refresh);
+    public function getFormTemplateStructure(bool $refresh = false, ?int $postId = null): array {
+        $template = $this->__resolvePostFormTemplate($postId);
+        if ($template === null) {
+            return [];
+        }
+
+        if ($template['post'] instanceof FormTemplate) {
+            $data = $this->inspect($template['post']->ID, $refresh);
             if (array_key_exists(self::FORM_STRUCTURE_META_KEY, $data)) {
                 return $data[self::FORM_STRUCTURE_META_KEY];
             }
         }
 
-        if ($this->componentFormTemplate instanceof FormComponent) {
-            return $this->componentFormTemplate->serialize('storage');
+        if ($template['component'] instanceof FormComponent) {
+            return $template['component']->serialize('storage');
         }
 
         return [];
     }
 
     /**
-     * Retrieves the form actions for the given post ID, or the template if no post ID is provided.
+     * Retrieves the form actions for the given post ID, or the default template's actions if no post ID is provided.
+     *
+     * Posts whose template locks its actions always receive the template's actions.
      *
      * @param integer|null $postId
+     * @param boolean      $refresh
      *
      * @return array
      */
     public function getFormActions(?int $postId = null, bool $refresh = false): array {
-        if ($postId === null && $this->getConfigurableFormTemplate() instanceof FormTemplate) {
-            return $this->getFormTemplateActions($refresh);
-        }
-
-        else if ($postId === null && $this->componentFormTemplate instanceof FormComponent) {
-            return $this->formComponentActions;
-        }
-
-        else if ($postId !== null) {
+        if ($postId !== null && !$this->areFormActionsLocked($postId)) {
             $data = $this->inspect($postId, $refresh);
             if (array_key_exists(self::FORM_ACTIONS_META_KEY, $data)) {
                 return $data[self::FORM_ACTIONS_META_KEY];
             }
-
-            return $this->getFormTemplateActions($refresh);
         }
 
-        return [];
+        return $this->getFormTemplateActions($refresh, $postId);
     }
 
     /**
-     * Helper to retrieve the form actions from a template, if one exists.
+     * Helper to retrieve the form actions from the template used by the given post, if one exists.
      *
-     * @param boolean $refresh
+     * @param boolean      $refresh
+     * @param integer|null $postId The post whose template should be used, or null for the post type's default template.
      *
      * @return array
      */
-    public function getFormTemplateActions(bool $refresh = false): array {
-        $template = $this->getConfigurableFormTemplate();
-        if ($template instanceof FormTemplate) {
-            $data = $this->inspect($template->ID, $refresh);
+    public function getFormTemplateActions(bool $refresh = false, ?int $postId = null): array {
+        $template = $this->__resolvePostFormTemplate($postId);
+        if ($template === null) {
+            return [];
+        }
+
+        if ($template['post'] instanceof FormTemplate) {
+            $data = $this->inspect($template['post']->ID, $refresh);
             return array_key_exists(self::FORM_ACTIONS_META_KEY, $data) 
                 ? $data[self::FORM_ACTIONS_META_KEY]
                 : [];
         }
 
-        if ($this->componentFormTemplate instanceof FormComponent) {
-            return $this->formComponentActions;
-        }
-
-        return [];
+        return $template['actions'];
     }
-
 
     /**
      * Parses the form actions into a structured array.
@@ -748,7 +1331,7 @@ trait UsesForms {
     }
 
     /**
-     * Retrieves the form settings for the given post ID, or the template if no post ID is provided.
+     * Retrieves the form settings for the given post ID, or the default template's settings if no post ID is provided.
      *
      * @param integer|null $postId
      * @param boolean      $refresh
@@ -756,121 +1339,135 @@ trait UsesForms {
      * @return array
      */
     public function getFormSettings(?int $postId = null, bool $refresh = false): array {
-        if ($postId === null && $this->getConfigurableFormTemplate() instanceof FormTemplate) {
+        if ($postId === null) {
             return $this->getFormTemplateSettings($refresh);
         }
 
-        else if ($postId === null && $this->componentFormTemplate instanceof FormComponent) {
-            return $this->formComponentSettings;
+        $container = null;
+
+        if ($this instanceof TemplateCPT) {
+            $container = $this->getContainer('form_template_settings');
         }
 
-        else if ($postId !== null) {
-            $container = null;
-
-            if ($this instanceof TemplateCPT) {
-                $container = $this->getContainer('form_template_settings');
-            }
-
-            else if ($this instanceof FormCPT) {
-                $container = $this->getContainer('form_settings');
-            }
-            
-            else if ($this instanceof FormHost) {
-                $container = $this->getContainer('form_host_settings');
-            }
-
-            if ($container === null) {
-                return [];
-            }
-
-            return $container->value($postId, $refresh);
+        else if ($this instanceof FormCPT) {
+            $container = $this->getContainer('form_settings');
+        }
+        
+        else if ($this instanceof FormHost) {
+            $container = $this->getContainer('form_host_settings');
         }
 
-        return [];
-    }
-
-    /**
-     * Helper to retrieve the form settings from a template, if one exists.
-     *
-     * @param boolean $refresh
-     *
-     * @return array
-     */
-    public function getFormTemplateSettings(bool $refresh = false): array {
-        $template = $this->getConfigurableFormTemplate();
-
-        if ($template instanceof FormTemplate) {
-            $templateCPT = PostTypes::get('form-template');
-
-            if ($templateCPT instanceof TemplateCPT) {
-                return $templateCPT->getFormSettings($template->ID, $refresh);
-            }
-
+        if ($container === null) {
             return [];
         }
 
-        if ($this->componentFormTemplate instanceof FormComponent) {
-            return $this->formComponentSettings;
-        }
-
-        return [];
+        return $container->value($postId, $refresh);
     }
 
     /**
-     * Retrieves the name of the form template or component associated with the current post type.
+     * Helper to retrieve the form settings from the template used by the given post, if one exists.
      *
-     * @return string
+     * @param boolean      $refresh
+     * @param integer|null $postId The post whose template should be used, or null for the post type's default template.
+     *
+     * @return array
      */
-    public function getFormTemplateName(): string {
-        $template = $this->getConfigurableFormTemplate();
-
-        if ($template instanceof FormTemplate) {
-            return $template->post_name;
+    public function getFormTemplateSettings(bool $refresh = false, ?int $postId = null): array {
+        $template = $this->__resolvePostFormTemplate($postId);
+        if ($template === null) {
+            return [];
         }
 
-        if ($this->componentFormTemplate instanceof FormComponent) {
-            return $this->componentFormTemplate->getName();
+        if ($template['post'] instanceof FormTemplate) {
+            $templateCPT = PostTypes::get('form-template');
+
+            return $templateCPT instanceof TemplateCPT
+                ? $templateCPT->getFormSettings($template['post']->ID, $refresh)
+                : [];
         }
 
-        return '';
+        return $template['settings'];
     }
 
     /**
-     * Retrieves the title of the form template or component associated with the current post type.
+     * Retrieves the name of the form template used by the given post.
+     *
+     * @param integer|null $postId The post whose template should be used, or null for the post type's default template.
      *
      * @return string
      */
-    public function getFormTemplateTitle(): string {
-        $template = $this->getConfigurableFormTemplate();
-
-        if ($template instanceof FormTemplate) {
-            return $template->post_title;
-        }
-
-        if ($this->componentFormTemplate instanceof FormComponent) {
-            return $this->componentFormTemplate->getTitle();
-        }
-
-        return '';
+    public function getFormTemplateName(?int $postId = null): string {
+        return $this->__resolvePostFormTemplate($postId)['name'] ?? '';
     }
 
     /**
-     * Retrieves the description of the form template or component associated with the current post type.
+     * Retrieves the title of the form template used by the given post.
+     *
+     * @param integer|null $postId The post whose template should be used, or null for the post type's default template.
      *
      * @return string
      */
-    public function getFormTemplateDescription(): string {
-        $template = $this->getConfigurableFormTemplate();
+    public function getFormTemplateTitle(?int $postId = null): string {
+        return $this->__resolvePostFormTemplate($postId)['title'] ?? '';
+    }
 
-        if ($template instanceof FormTemplate) {
-            return $template->post_content;
+    /**
+     * Retrieves the description of the form template used by the given post.
+     *
+     * @param integer|null $postId The post whose template should be used, or null for the post type's default template.
+     *
+     * @return string
+     */
+    public function getFormTemplateDescription(?int $postId = null): string {
+        return $this->__resolvePostFormTemplate($postId)['description'] ?? '';
+    }
+
+    /**
+     * Returns whether the given post has stored form data (structure, settings, actions or a template selection).
+     *
+     * @param integer $postId
+     *
+     * @return boolean
+     */
+    public function hasStoredFormData(int $postId): bool {
+        foreach ($this->__getStoredFormDataMetaKeys() as $key) {
+            if (metadata_exists('post', $postId, $key)) {
+                return true;
+            }
         }
 
-        if ($this->componentFormTemplate instanceof FormComponent) {
-            return $this->componentFormTemplate->getDescription();
-        }
+        return false;
+    }
 
-        return '';
+    /**
+     * Resets the given post's form to its default state by removing its stored structure,
+     * settings, actions and template selection.
+     *
+     * @param integer $postId
+     *
+     * @return void
+     */
+    public function resetForm(int $postId): void {
+        foreach ($this->__getStoredFormDataMetaKeys() as $key) {
+            delete_post_meta($postId, $key);
+        }
+    }
+
+    /**
+     * For internal use only.
+     *
+     * Returns the meta keys under which a post's form data is stored.
+     *
+     * @return array<int, string>
+     */
+    private function __getStoredFormDataMetaKeys(): array {
+        return [
+            self::FORM_STRUCTURE_META_KEY,
+            self::FORM_ACTIONS_META_KEY,
+            '_meros_' . self::FORM_ACTIONS_META_KEY,
+            $this->__getFormSettingsMetaKey('default', true),
+            self::FORM_TEMPLATE_META_KEY,
+        ];
     }
 
     /**
@@ -1198,46 +1795,31 @@ trait UsesForms {
     }
 
     /**
-     * Retrieves the template fields for the form, either from a 
-     * configurable form template or a component form template.
+     * Retrieves the template fields for the given post, either from the
+     * configurable form template or the component form template it uses.
+     *
+     * @param integer|null $postId The post whose template should be used, or null for the post type's default template.
      *
      * @return array|null
      */
-    private function resolveStoredFormTemplate(): ?FormTemplate {
-        $template = $this->configurableFormTemplate;
-        if ($template === null && $this->configurableFormTemplateName !== null) {
-            if (!$this->storedFormTemplateLookupDone) {
-                $this->resolvedStoredFormTemplate = FormTemplate::where('post_type', 'form-template')
-                    ->where('post_name', $this->configurableFormTemplateName)
-                    ->where('post_status', 'publish')
-                    ->first();
-                $this->storedFormTemplateLookupDone = true;
-            }
-            $template = $this->resolvedStoredFormTemplate;
+    public function getTemplateFields(?int $postId = null): ?array {
+        $template = $this->__resolvePostFormTemplate($postId);
+        if ($template === null) {
+            return null;
         }
-        return $template;
-    }
 
-    /**
-     * Retrieves the template fields for the form, either from a 
-     * configurable form template or a component form template.
-     *
-     * @return array|null
-     */
-    public function getTemplateFields(): ?array {
-        $template = $this->resolveStoredFormTemplate();
-        if ($template instanceof FormTemplate) {
+        if ($template['post'] instanceof FormTemplate) {
             return $this->getStoredFields(
-                $template->ID,
+                $template['post']->ID,
                 [
                     'list_type' => 'template'
                 ]
             );
         }
 
-        if ($this->hasComponentFormTemplate()) {
+        if ($template['component'] instanceof FormComponent) {
             $fields = [];
-            foreach ($this->componentFormTemplate->getFields() as $field) {
+            foreach ($template['component']->getFields() as $field) {
                 $fields[$field->getName()] = $this->formatTemplateField($field, $field->getLabel());
             }
             return $fields;

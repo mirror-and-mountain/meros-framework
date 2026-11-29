@@ -11,6 +11,15 @@ services for Meros themes, powered by Meros Foundations.
 
 Detailed documentation is maintained in [meros-docs](https://github.com/mirror-and-mountain/meros-docs).
 
+## Theme API keys
+
+New API keys appear once on the theme settings page after saving. Copy them
+somewhere safe; the notice is limited to the creating login session and expires
+after one hour. If a key is lost, remove and recreate its configuration to
+generate a replacement. Keys are encrypted with the application's `APP_KEY`
+before storage, and existing plaintext keys are encrypted on the next admin
+request. Keep `APP_KEY` stable and backed up to retain access to encrypted keys.
+
 ## Forms on custom routes
 
 Views rendered by non-WordPress routes can include the framework's built form
@@ -153,16 +162,19 @@ alongside a single **Form Tags** link. Their native list and editor screens
 remain available. `PostType::showInMenu()` accepts either a boolean or a parent
 menu slug when grouping other post types.
 Form Templates are non-public, with their WordPress admin UI explicitly enabled.
-They are provisioned by code rather than created with WordPress's Add New action,
-and their list titles show a **Provided by theme** label. Existing templates
-remain editable.
-Manual deletion and trashing are also denied through WordPress capabilities;
-template provisioning through the `UsesForms` trait remains unchanged.
+Templates declared by a post type through the `UsesForms` trait are provisioned
+by code, show a **Provided by theme** label, and cannot be deleted or trashed
+while the declaring post type is registered. Once that post type is no longer
+registered, its templates can be deleted. Templates can also be created with
+WordPress's Add New action; these are offered as starting points for generic
+forms. A template's actions are copied to the forms that use it; disabling the
+template's **Allow Actions Overrides** setting makes those actions read-only on
+the forms, which then always run the template's actions.
 
 Forms and Form Templates use `read_forms` for list access and `edit_forms` for
 editing. Form Readers can browse the lists, while Form Managers can edit both
-types and create/delete regular forms. Templates cannot be created/deleted
-manually by any role. Editors and administrators receive both capabilities by
+types, create/delete regular forms and create/delete unprotected templates.
+Editors and administrators receive both capabilities by
 default; grants remain configurable through Security settings.
 The shared Form Tags screen is readable with `read_forms`; changing or assigning
 tags requires `edit_forms`. Explicit meta capabilities separate read-only list

@@ -625,6 +625,36 @@ body.folded #form_builder.postbox:has(.meros-form-builder.fullscreen) {
         transition: height 150ms ease, margin 150ms ease, opacity 150ms ease, background-color 150ms ease, border-color 150ms ease;
     }
 
+    .mforms-builder-template-picker {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.75rem;
+        min-height: 16rem;
+        padding: 2rem 1rem;
+        text-align: center;
+
+        .mforms-builder-template-picker-title {
+            margin: 0;
+        }
+
+        .description {
+            margin: 0;
+        }
+
+        select {
+            min-width: min(20rem, 100%);
+        }
+
+        .mforms-builder-template-picker-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            justify-content: center;
+        }
+    }
+
     .mforms-builder-actions {
         display: flex;
         flex-wrap: wrap;

@@ -124,8 +124,12 @@ final class RepeaterLoaderFixture extends Component {
 
 namespace MM\Meros\Support;
 
-function admin_url(string $path): string { return 'https://meros.test/wp-admin/' . $path; }
-function is_user_logged_in(): bool { return false; }
+if (!function_exists(__NAMESPACE__ . '\admin_url')) {
+    function admin_url(string $path): string { return 'https://meros.test/wp-admin/' . $path; }
+}
+if (!function_exists(__NAMESPACE__ . '\is_user_logged_in')) {
+    function is_user_logged_in(): bool { return false; }
+}
 
 namespace MM\Meros\Contracts\Features\Components;
 

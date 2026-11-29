@@ -26,6 +26,7 @@ class Form extends PostType implements FormHost {
      */
     protected function configure(): void {
         $this->public();
+        $this->label('Form', 'Forms');
         $this->hasArchive('forms');
         $this->rewrite(['slug' => 'forms']);
         $this->useBlockTemplate();

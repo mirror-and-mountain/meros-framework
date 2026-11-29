@@ -8,21 +8,35 @@
     data-repeater-defaults-action="{{ $repeaterDefaultsAction }}"
     data-repeater-defaults-nonce="{{ $repeaterDefaultsNonce }}"
     data-post-id="{{ $postId }}"
+    data-ajax-url="{{ admin_url('admin-ajax.php') }}"
+    data-template-action="{{ $templateAction }}"
+    data-template-nonce="{{ $templateNonce }}"
+    data-reset-action="{{ $resetAction }}"
+    data-reset-nonce="{{ $resetNonce }}"
+    @if($templateOptions !== []) data-choosing-template @endif
     data-template-settings="{{ json_encode($templateLockSettings, JSON_THROW_ON_ERROR) }}"
     data-condition-sources="{{ json_encode((object) $conditionSources, JSON_THROW_ON_ERROR) }}"
     data-dynamic-values="{{ json_encode($dynamicValues, JSON_THROW_ON_ERROR) }}"
     data-field-data-types="{{ json_encode((object) $fieldDataTypes, JSON_THROW_ON_ERROR) }}"
 >
-    <div class="mforms-body">
-        @if($templateRows !== null)
-            <input type="hidden" name="form_components[__builder]" value="1">
-        @endif
-        {{-- Render the template rows inertly so reset can restore their original controls. --}}
-        @foreach($templateRows === null ? [$rows] : [$rows, $templateRows] as $setIndex => $builderRows)
-        @if($setIndex === 1)
-            <template x-ref="resetTemplate">
-        @endif
-        @foreach($builderRows as $index => $row)
+    @if($templateOptions !== [])
+        @include('meros::forms.builder-template-picker', ['requiresTemplate' => $requiresTemplate, 'templateOptions' => $templateOptions])
+    @endif
+    @unless($requiresTemplate)
+    {{-- Hidden until the user chooses to start from scratch; the disabled input keeps an unchosen form unsaved. --}}
+    <div
+        class="mforms-body"
+        x-show="!choosingTemplate"
+        @if($templateOptions !== []) style="display: none;" @endif
+    >
+        <input
+            type="hidden"
+            name="form_components[__builder]"
+            value="1"
+            :disabled="choosingTemplate"
+            @if($templateOptions !== []) disabled @endif
+        >
+        @foreach($rows as $index => $row)
             @php
                 $childGroup = $row['childGroup'] ?? null;
                 $isGroup = is_array($childGroup) && $childGroup !== [];
@@ -244,10 +258,6 @@
                 @endif
             </div>
         @endforeach
-        @if($setIndex === 1)
-            </template>
-        @endif
-        @endforeach
 
         <template x-ref="newFieldTemplate">
             <div class="mforms-row" data-row-type="fields">
@@ -389,11 +399,12 @@
                     Add Group
                 </button>
             @endif
-            @if($templateRows !== null)
-                <button type="button" class="mforms-builder-add-field" @click="resetToTemplate($el.closest('.meros-form-builder'))">
-                    Reset to template
+            @if($canReset && !$isFormTemplate)
+                <button type="button" class="mforms-builder-add-field" @click="resetForm($el.closest('.meros-form-builder'))">
+                    Reset form
                 </button>
             @endif
         </div>
     </div>
+    @endunless
 </div>

@@ -116,16 +116,16 @@ class FormBlock extends DynamicBlock {
     
             if ($title === '' && 
                 $postTypeInstance instanceof FormHost && 
-                $postTypeInstance->hasFormTemplate()
+                $postTypeInstance->hasFormTemplate((int) $postId ?: null)
             ) {
-                $title = $postTypeInstance->getFormTemplateTitle();
+                $title = $postTypeInstance->getFormTemplateTitle((int) $postId ?: null);
             }
 
             if ($description === '' && 
                 $postTypeInstance instanceof FormHost && 
-                $postTypeInstance->hasFormTemplate()
+                $postTypeInstance->hasFormTemplate((int) $postId ?: null)
             ) {
-                $description = $postTypeInstance->getFormTemplateDescription();
+                $description = $postTypeInstance->getFormTemplateDescription((int) $postId ?: null);
             }
 
             $hideTitle = isset($args['attributes']['show_title']) && $args['attributes']['show_title'] === false;
