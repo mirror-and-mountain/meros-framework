@@ -24,6 +24,8 @@ class AuthenticateMerosAPI {
         try {
             $response = $this->authenticate($request, $next);
             $status = $response->getStatusCode();
+            $response->headers->set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+            $response->headers->set('Cache-Control', 'private, no-store');
             return $response;
         } catch (HttpExceptionInterface $exception) {
             $status = $exception->getStatusCode();

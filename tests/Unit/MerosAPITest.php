@@ -22,6 +22,11 @@ use MM\Meros\Testing\TestCase;
 use Symfony\Component\HttpFoundation\Response;
 use Monolog\Handler\TestHandler;
 use MM\Meros\App\Middleware\AuthenticateMerosAPI;
+use MM\Meros\Support\MerosAPISchemas;
+use MM\Meros\Facades\Components\Fields;
+use MM\Meros\App\Components\Fields\Text;
+use MM\Meros\App\Components\Fields\Repeater;
+use Illuminate\Routing\RouteCollection;
 
 final class MerosAPITest extends TestCase {
     public static array $meta = [];
@@ -44,10 +49,36 @@ final class MerosAPITest extends TestCase {
         $capsule->bootEloquent();
         $db = $capsule->getConnection();
         $db->statement('CREATE TABLE wp_posts (ID INTEGER PRIMARY KEY, post_type TEXT, post_status TEXT, post_password TEXT, post_title TEXT)');
+        foreach (['post_content', 'post_excerpt', 'post_name'] as $column) {
+            $db->statement("ALTER TABLE wp_posts ADD COLUMN {$column} TEXT DEFAULT ''");
+        }
+        $db->statement('ALTER TABLE wp_posts ADD COLUMN post_parent INTEGER DEFAULT 0');
+        $db->statement('ALTER TABLE wp_posts ADD COLUMN menu_order INTEGER DEFAULT 0');
         $db->statement('CREATE TABLE wp_postmeta (meta_id INTEGER PRIMARY KEY, post_id INTEGER, meta_key TEXT, meta_value TEXT)');
         $db->statement('CREATE TABLE wp_terms (term_id INTEGER PRIMARY KEY, name TEXT, slug TEXT, term_group INTEGER)');
         $db->statement('CREATE TABLE wp_term_taxonomy (term_taxonomy_id INTEGER PRIMARY KEY, term_id INTEGER, taxonomy TEXT, description TEXT, parent INTEGER, count INTEGER)');
         $db->statement('CREATE TABLE wp_term_relationships (object_id INTEGER, term_taxonomy_id INTEGER, term_order INTEGER)');
+        $GLOBALS['wpdb'] = new class {
+            public string $prefix = 'wp_';
+            public string $collate = 'utf8mb4_unicode_ci';
+
+            /**
+             * Executes transactions on the isolated WordPress database connection.
+             *
+             * @param string $sql The transaction statement.
+             * @return int
+             */
+            public function query(string $sql): int {
+                $db = Model::getConnectionResolver()->connection();
+                match ($sql) {
+                    'START TRANSACTION' => $db->beginTransaction(),
+                    'COMMIT' => $db->commit(),
+                    'ROLLBACK' => $db->rollBack(),
+                };
+                return 1;
+            }
+        };
+        APIWriteState::$failMeta = false;
         $db->table('posts')->insert([
             ['ID' => 1, 'post_type' => 'book', 'post_status' => 'publish', 'post_password' => '', 'post_title' => 'One'],
             ['ID' => 2, 'post_type' => 'book', 'post_status' => 'publish', 'post_password' => '', 'post_title' => 'Two'],
@@ -78,6 +109,9 @@ final class MerosAPITest extends TestCase {
             ],
         ];
         Route::getRoutes()->refreshNameLookups();
+        $apiRequest = Request::create('/meros-api/posts/book', 'GET');
+        $apiRequest->headers->set('Accept', 'application/json');
+        $this->app->instance('request', $apiRequest);
         require __DIR__ . '/../../src/routes/meros-api.php';
     }
 
@@ -104,10 +138,198 @@ final class MerosAPITest extends TestCase {
         $missing = $this->request('/meros-api/posts/book');
         self::assertSame(401, $missing->getStatusCode());
         self::assertSame('Bearer', $missing->headers->get('WWW-Authenticate'));
+        self::assertSame('noindex, nofollow, noarchive', $missing->headers->get('X-Robots-Tag'));
         self::assertSame(401, $this->request('/meros-api/posts/book', 'wrong')->getStatusCode());
         self::assertSame(403, $this->request('/meros-api/posts/page', 'test-key')->getStatusCode());
         self::assertSame(403, $this->request('/meros-api/posts/5', 'test-key')->getStatusCode());
         self::assertSame(404, $this->request('/meros-api/posts/unknown', 'test-key')->getStatusCode());
+    }
+
+    /**
+     * Post type exclusions override scopes already held by a key.
+     *
+     * @return void
+     */
+    public function test_hidden_post_types_cannot_be_read_even_with_existing_scopes(): void {
+        $this->book->showInMerosRest(false);
+        self::assertSame(404, $this->request('/meros-api/posts/book', 'test-key')->getStatusCode());
+        self::assertSame(404, $this->request('/meros-api/posts/1', 'test-key')->getStatusCode());
+        $this->allowWrites('book');
+        self::assertSame(404, $this->request('/meros-api/posts/book', 'test-key', 'POST', '{"post_title":"Hidden"}')->getStatusCode());
+        self::assertSame(404, $this->request('/meros-api/posts/1', 'test-key', 'POST', '{"post_title":"Hidden"}')->getStatusCode());
+    }
+
+    /**
+     * Creation defaults to draft and partial updates preserve omitted and hidden values.
+     *
+     * @return void
+     */
+    public function test_write_scope_creates_drafts_and_updates_exposed_metadata(): void {
+        self::assertSame(403, $this->request('/meros-api/posts/book', 'test-key', 'POST', '{"post_title":"New"}')->getStatusCode());
+        $this->allowWrites('book');
+        $created = $this->request('/meros-api/posts/book', 'test-key', 'POST', '{"post_title":"New","visible":"A"}');
+        self::assertSame(201, $created->getStatusCode(), $created->getContent());
+        $data = json_decode($created->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame('draft', $data['post_status']);
+        self::assertSame('A', $data['visible']);
+        $id = $data['ID'];
+        $updated = $this->request('/meros-api/posts/' . $id, 'test-key', 'POST', '{"post_excerpt":"Edited","visible":"B"}');
+        self::assertSame(200, $updated->getStatusCode(), $updated->getContent());
+        $data = json_decode($updated->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame('New', $data['post_title']);
+        self::assertSame('B', $data['visible']);
+        self::assertSame('Edited', $data['post_excerpt']);
+        self::assertSame(403, $this->request('/meros-api/posts/book', 'test-key')->getStatusCode());
+        $this->request('/meros-api/posts/1', 'test-key', 'POST', '{"visible":"changed"}');
+        $stored = \MM\Meros\Support\get_post_meta(1, '_meros_book_data', true);
+        self::assertSame('secret-one', $stored['hidden']);
+    }
+
+    /**
+     * Invalid payloads and metadata failures do not partially mutate posts.
+     *
+     * @return void
+     */
+    public function test_write_validation_and_database_failures_preserve_existing_posts(): void {
+        $this->allowWrites('book');
+        foreach (['{"visible":23}', '{"hidden":"leak"}', '{"ID":9}', '{"post_type":"page"}', '{"post_status":"trash"}', '{"taxonomies":{"unknown":[1]}}'] as $body) {
+            self::assertSame(422, $this->request('/meros-api/posts/1', 'test-key', 'POST', $body)->getStatusCode(), $body);
+        }
+        self::assertSame(400, $this->request('/meros-api/posts/1', 'test-key', 'POST', '{broken')->getStatusCode());
+        self::assertSame(400, $this->request('/meros-api/posts/1', 'test-key', 'POST', '[]')->getStatusCode());
+        APIWriteState::$failMeta = true;
+        $failed = $this->request('/meros-api/posts/1', 'test-key', 'POST', '{"post_title":"Rolled back","visible":"new"}');
+        self::assertSame(500, $failed->getStatusCode());
+        self::assertSame('One', \MM\Meros\App\Models\Post::find(1)->post_title);
+    }
+
+    /**
+     * Only existing terms in associated taxonomies can be assigned, replaced or cleared.
+     *
+     * @return void
+     */
+    public function test_taxonomy_assignments_validate_membership_and_replace_term_lists(): void {
+        $this->allowWrites('book');
+        $this->book->taxonomies(['genre']);
+        $db = Model::getConnectionResolver()->connection();
+        $db->table('terms')->insert(['term_id' => 10, 'name' => 'Fiction', 'slug' => 'fiction', 'term_group' => 0]);
+        $db->table('term_taxonomy')->insert(['term_taxonomy_id' => 20, 'term_id' => 10, 'taxonomy' => 'genre', 'description' => '', 'parent' => 0, 'count' => 0]);
+        $response = $this->request('/meros-api/posts/1', 'test-key', 'POST', '{"taxonomies":{"genre":[10]}}');
+        self::assertSame(200, $response->getStatusCode(), $response->getContent());
+        $data = json_decode($response->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame('Fiction', $data['taxonomies']['genre'][0]['name']);
+        self::assertSame(422, $this->request('/meros-api/posts/1', 'test-key', 'POST', '{"post_title":"Invalid","taxonomies":{"genre":[999]}}')->getStatusCode());
+        self::assertSame('One', \MM\Meros\App\Models\Post::find(1)->post_title);
+        self::assertSame(200, $this->request('/meros-api/posts/1', 'test-key', 'POST', '{"taxonomies":{"genre":[]}}')->getStatusCode());
+        self::assertSame(0, $db->table('term_relationships')->count());
+    }
+
+    /**
+     * Schemas are cached on first write and regeneration includes changed definitions.
+     *
+     * @return void
+     */
+    public function test_schema_cache_regeneration_and_current_visibility(): void {
+        $this->allowWrites('book');
+        $schemas = app(MerosAPISchemas::class);
+        self::assertFileDoesNotExist($schemas->path($this->book));
+        $this->request('/meros-api/posts/1', 'test-key', 'POST', '{"visible":"changed"}');
+        self::assertFileExists($schemas->path($this->book));
+        $this->container->add('integer', fn (PostMeta $item) => $item->name('count'));
+        self::assertSame(422, $this->request('/meros-api/posts/1', 'test-key', 'POST', '{"count":3}')->getStatusCode());
+        $schemas->publish($this->book);
+        self::assertSame(200, $this->request('/meros-api/posts/1', 'test-key', 'POST', '{"count":3}')->getStatusCode());
+        $this->container->getItems(true)->first(fn (PostMeta $item) => $item->getName() === 'visible')->showInMerosRest(false);
+        self::assertSame(422, $this->request('/meros-api/posts/1', 'test-key', 'POST', '{"visible":"hidden after cache"}')->getStatusCode());
+    }
+
+    /**
+     * Metadata repeater schemas include every column and enforce required row values.
+     *
+     * @return void
+     */
+    public function test_metadata_repeater_values_are_validated_recursively(): void {
+        Fields::checkout($this->provider)->register(Text::class, 'text');
+        Fields::checkout($this->provider)->register(Repeater::class, 'repeater');
+        $this->container->add('array', function (PostMeta $item): void {
+            $item->name('contacts')->of('object');
+            $item->field(Repeater::class, function (Repeater $field): void {
+                $field->field('text', ['name' => 'email', 'required' => true]);
+            });
+        });
+        $this->allowWrites('book');
+        self::assertSame(422, $this->request('/meros-api/posts/1', 'test-key', 'POST', '{"contacts":[{}]}')->getStatusCode());
+        self::assertSame(422, $this->request('/meros-api/posts/1', 'test-key', 'POST', '{"contacts":[{"email":42}]}')->getStatusCode());
+        $response = $this->request('/meros-api/posts/1', 'test-key', 'POST', '{"contacts":[{"email":"test@example.test"}]}');
+        self::assertSame(200, $response->getStatusCode(), $response->getContent());
+        self::assertSame(200, $this->request('/meros-api/posts/1', 'test-key', 'POST', '{"contacts":[]}')->getStatusCode());
+        self::assertSame([], \MM\Meros\Support\get_post_meta(1, '_meros_book_data', true)['contacts']);
+    }
+
+    /**
+     * Recursive component schemas validate field types and persist normalized form data.
+     *
+     * @return void
+     */
+    public function test_form_writes_validate_nested_fields_and_save_settings_and_actions(): void {
+        $host = PostTypes::checkout($this->provider)->makeFrom(APIFormHost::class);
+        Fields::checkout($this->provider)->register(Text::class, 'text');
+        Fields::checkout($this->provider)->register(Repeater::class, 'repeater');
+        $host->meta(function (PostMetaContainer $container): void {
+            $container->name('form_host_settings');
+            $container->add('string', fn (PostMeta $item) => $item->name('submit_button_text'));
+        });
+        $host->meta(function (PostMetaContainer $container): void {
+            $container->name('form_actions');
+            $container->add('array', fn (PostMeta $item) => $item->name('form_actions'));
+        });
+        $this->allowWrites('api-form-host');
+        $payload = '{"post_title":"API Form","form_settings":{"submit_button_text":"Send"},"form_actions":[{"action":"send-email","action_label":"Notify"}],"form_structure":{"rows":[{"fields":[{"type":"text","name":"message","label":"Message"}]}]}}';
+        $response = $this->request('/meros-api/posts/api-form-host', 'test-key', 'POST', $payload);
+        self::assertSame(201, $response->getStatusCode(), $response->getContent());
+        $body = json_decode($response->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame('Send', $body['form_settings']['submit_button_text']);
+        self::assertSame('message', $body['form_structure']['rows'][0]['fields'][0]['name']);
+        self::assertSame('Notify', $body['form_actions'][0]['action_label']);
+        $roundTrip = json_encode(['form_structure' => $body['form_structure']], JSON_THROW_ON_ERROR);
+        $updated = $this->request('/meros-api/posts/' . $body['ID'], 'test-key', 'POST', $roundTrip);
+        self::assertSame(200, $updated->getStatusCode(), $updated->getContent());
+        $invalid = '{"form_structure":{"rows":[{"fields":[{"type":"unknown","name":"bad"}]}]}}';
+        self::assertSame(422, $this->request('/meros-api/posts/' . $body['ID'], 'test-key', 'POST', $invalid)->getStatusCode());
+        $schema = $host->getSchema();
+        self::assertArrayHasKey('field-text', $schema['$defs']);
+        self::assertArrayHasKey('field-repeater', $schema['$defs']);
+    }
+
+    /**
+     * A write scope does not override a template's locked actions.
+     *
+     * @return void
+     */
+    public function test_template_action_locks_are_enforced_on_writes(): void {
+        $host = PostTypes::checkout($this->provider)->makeFrom(APILockedFormHost::class);
+        $host->meta(function (PostMetaContainer $container): void {
+            $container->name('form_actions');
+            $container->add('array', fn (PostMeta $item) => $item->name('form_actions'));
+        });
+        $this->allowWrites($host->getHandle());
+        $response = $this->request('/meros-api/posts/api-locked-form-host', 'test-key', 'POST', '{"post_title":"Locked","form_actions":[]}');
+        self::assertSame(422, $response->getStatusCode(), $response->getContent());
+        self::assertSame(5, \MM\Meros\App\Models\Post::count());
+    }
+
+    /**
+     * HTML navigation does not claim the API routes, leaving WordPress to render its 404.
+     *
+     * @return void
+     */
+    public function test_browser_navigation_defers_to_wordpress(): void {
+        $this->app['router']->setRoutes(new RouteCollection());
+        $request = Request::create('/meros-api/posts/1', 'GET');
+        $request->headers->set('Accept', 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8');
+        $this->app->instance('request', $request);
+        require __DIR__ . '/../../src/routes/meros-api.php';
+        self::assertCount(0, $this->app['router']->getRoutes());
     }
 
     /**
@@ -312,10 +534,12 @@ final class MerosAPITest extends TestCase {
      *
      * @param string $uri The request URI.
      * @param string|null $key The optional bearer key.
+     * @param string $method The HTTP method.
+     * @param string|null $body The raw JSON body.
      * @return Response
      */
-    private function request(string $uri, ?string $key = null): Response {
-        $request = Request::create($uri, 'GET');
+    private function request(string $uri, ?string $key = null, string $method = 'GET', ?string $body = null): Response {
+        $request = Request::create($uri, $method, [], [], [], $body === null ? [] : ['CONTENT_TYPE' => 'application/json'], $body);
         if ($key !== null) {
             $request->headers->set('Authorization', 'Bearer ' . $key);
         }
@@ -323,6 +547,15 @@ final class MerosAPITest extends TestCase {
         return $this->app['router']->dispatch($request);
     }
 
+    /**
+     * Gives the configured test key a write-only scope.
+     *
+     * @param string $type The post type handle.
+     * @return void
+     */
+    private function allowWrites(string $type): void {
+        WordPressState::$options['meros_theme_settings']['meros_api_keys_configuration'][0]['meros_api_key_scopes'] = ['write_' . $type];
+    }
 }
 
 class APIFormHost extends PostType implements FormHost {
@@ -338,6 +571,24 @@ class APIFormHost extends PostType implements FormHost {
         $this->hasForm();
     }
 }
+
+final class APIWriteState {
+    public static bool $failMeta = false;
+}
+
+class APILockedFormHost extends PostType implements FormHost {
+    use UsesForms;
+
+    /**
+     * Configures a single template with immutable actions.
+     *
+     * @return void
+     */
+    protected function configure(): void {
+        $this->handle('api-locked-form-host');
+        $this->hasForm()->withTemplate('Locked', fn (\MM\Meros\Contracts\Features\Components\Form $form) => $form, [], ['allow_actions_overrides' => false]);
+    }
+}
 }
 
 namespace MM\Meros\Contracts\Features\Content {
@@ -349,12 +600,24 @@ namespace MM\Meros\Contracts\Features\Content {
 namespace MM\Meros\Contracts\Features\Data {
     if (!function_exists(__NAMESPACE__ . '\\get_post_meta')) {
         function get_post_meta(int $postId, string $key, bool $single): array {
+            $value = \MM\Meros\App\Models\PostMeta::where('post_id', $postId)->where('meta_key', $key)->value('meta_value');
+            if ($value !== null) {
+                return unserialize($value, ['allowed_classes' => false]);
+            }
             return \MM\Meros\Tests\Unit\MerosAPITest::$meta[$postId] ?? [];
         }
     }
 }
 
 namespace MM\Meros\Contracts\Features\Content\Concerns {
+    /**
+     * Encodes normalized action configuration for the editor.
+     *
+     * @param mixed $value The configuration.
+     * @return string
+     */
+    function wp_json_encode(mixed $value): string { return json_encode($value, JSON_THROW_ON_ERROR); }
+
     /**
      * Reads form metadata from the isolated test database.
      *
@@ -379,4 +642,201 @@ namespace MM\Meros\Contracts\Features\Content\Concerns {
     function metadata_exists(string $type, int $postId, string $key): bool {
         return \MM\Meros\App\Models\PostMeta::where('post_id', $postId)->where('meta_key', $key)->exists();
     }
+}
+
+namespace MM\Meros\Support {
+    use Illuminate\Database\Eloquent\Model;
+    use MM\Meros\Tests\Unit\APIWriteState;
+
+    /**
+     * Returns the isolated admin URL used during component initialization.
+     *
+     * @param string $path The admin path.
+     * @return string
+     */
+    function admin_url(string $path): string { return 'https://meros.test/wp-admin/' . $path; }
+
+    /**
+     * API component definitions are initialized without a WordPress user session.
+     *
+     * @return bool
+     */
+    function is_user_logged_in(): bool { return false; }
+
+    /**
+     * Identifies WordPress error results.
+     *
+     * @param mixed $value The result.
+     * @return bool
+     */
+    function is_wp_error(mixed $value): bool { return $value instanceof \WP_Error; }
+
+    /**
+     * Post caches are not used by the isolated database.
+     *
+     * @param int $postId The post ID.
+     * @return void
+     */
+    function clean_post_cache(int $postId): void {}
+
+    /**
+     * Term caches are not used by the isolated database.
+     *
+     * @param int $postId The post ID.
+     * @param string $postType The post type.
+     * @return void
+     */
+    function clean_object_term_cache(int $postId, string $postType): void {}
+
+    /**
+     * Inserts a post using the isolated WordPress database.
+     *
+     * @param array $data The post properties.
+     * @param bool $error Whether to return WordPress errors.
+     * @return int
+     */
+    function wp_insert_post(array $data, bool $error): int {
+        return Model::getConnectionResolver()->connection()->table('posts')->insertGetId(array_merge([
+            'post_title' => '', 'post_content' => '', 'post_excerpt' => '', 'post_name' => '', 'post_password' => '',
+        ], $data));
+    }
+
+    /**
+     * Updates the specified post in the isolated database.
+     *
+     * @param array $data The partial post properties.
+     * @param bool $error Whether to return WordPress errors.
+     * @return int
+     */
+    function wp_update_post(array $data, bool $error): int {
+        $id = $data['ID'];
+        unset($data['ID']);
+        if ($data !== []) {
+            Model::getConnectionResolver()->connection()->table('posts')->where('ID', $id)->update($data);
+        }
+        return $id;
+    }
+
+    /**
+     * Writes a serialized container value or simulates a storage failure.
+     *
+     * @param int $postId The post ID.
+     * @param string $key The storage key.
+     * @param mixed $value The metadata value.
+     * @return bool
+     */
+    function update_post_meta(int $postId, string $key, mixed $value): bool {
+        if (APIWriteState::$failMeta) {
+            return false;
+        }
+        Model::getConnectionResolver()->connection()->table('postmeta')->updateOrInsert(
+            ['post_id' => $postId, 'meta_key' => $key], ['meta_value' => serialize($value)]
+        );
+        return true;
+    }
+
+    /**
+     * Reads a serialized test container value.
+     *
+     * @param int $postId The post ID.
+     * @param string $key The storage key.
+     * @param bool $single Whether to return one value.
+     * @return mixed
+     */
+    function get_post_meta(int $postId, string $key, bool $single): mixed {
+        $value = Model::getConnectionResolver()->connection()->table('postmeta')->where('post_id', $postId)->where('meta_key', $key)->value('meta_value');
+        return $value === null ? '' : unserialize($value, ['allowed_classes' => false]);
+    }
+
+    /**
+     * Removes a legacy storage alias.
+     *
+     * @param int $postId The post ID.
+     * @param string $key The metadata key.
+     * @return bool
+     */
+    function delete_post_meta(int $postId, string $key): bool {
+        Model::getConnectionResolver()->connection()->table('postmeta')->where('post_id', $postId)->where('meta_key', $key)->delete();
+        return true;
+    }
+
+    /**
+     * Provides the test equivalent of WordPress's input slashing.
+     *
+     * @param mixed $value The input value.
+     * @return mixed
+     */
+    function wp_slash(mixed $value): mixed { return $value; }
+
+    /**
+     * These fixtures do not register additional WordPress metadata sanitizers.
+     *
+     * @param string $key The metadata key.
+     * @param mixed $value The value.
+     * @param string $objectType The object kind.
+     * @param string $subtype The post type.
+     * @return mixed
+     */
+    function sanitize_meta(string $key, mixed $value, string $objectType, string $subtype): mixed { return $value; }
+
+    /**
+     * Checks for a taxonomy in the test database.
+     *
+     * @param string $taxonomy The taxonomy handle.
+     * @return bool
+     */
+    function taxonomy_exists(string $taxonomy): bool {
+        return Model::getConnectionResolver()->connection()->table('term_taxonomy')->where('taxonomy', $taxonomy)->exists();
+    }
+
+    /**
+     * Resolves a term only within its specified taxonomy.
+     *
+     * @param int $id The term ID.
+     * @param string $taxonomy The taxonomy handle.
+     * @return object|null
+     */
+    function get_term(int $id, string $taxonomy): ?object {
+        return Model::getConnectionResolver()->connection()->table('term_taxonomy')->where('term_id', $id)->where('taxonomy', $taxonomy)->first();
+    }
+
+    /**
+     * Replaces one taxonomy's assignments without modifying other taxonomies.
+     *
+     * @param int $postId The post ID.
+     * @param array $ids Existing term IDs.
+     * @param string $taxonomy The taxonomy handle.
+     * @param bool $append Whether to append assignments.
+     * @return array
+     */
+    function wp_set_object_terms(int $postId, array $ids, string $taxonomy, bool $append): array {
+        $db = Model::getConnectionResolver()->connection();
+        $taxonomyIds = $db->table('term_taxonomy')->where('taxonomy', $taxonomy)->pluck('term_taxonomy_id');
+        $db->table('term_relationships')->where('object_id', $postId)->whereIn('term_taxonomy_id', $taxonomyIds)->delete();
+        foreach ($ids as $id) {
+            $taxonomyId = $db->table('term_taxonomy')->where('taxonomy', $taxonomy)->where('term_id', $id)->value('term_taxonomy_id');
+            $db->table('term_relationships')->insert(['object_id' => $postId, 'term_taxonomy_id' => $taxonomyId, 'term_order' => 0]);
+        }
+        return $ids;
+    }
+
+    /**
+     * Resolves an existing parent post in the isolated database.
+     *
+     * @param int $id The post ID.
+     * @return object|null
+     */
+    function get_post(int $id): ?object {
+        return Model::getConnectionResolver()->connection()->table('posts')->where('ID', $id)->first();
+    }
+}
+
+namespace MM\Meros\Contracts\Features\Components {
+    /**
+     * Component inputs in these tests are already unslashed.
+     *
+     * @param mixed $value The component property.
+     * @return mixed
+     */
+    function wp_unslash(mixed $value): mixed { return $value; }
 }

@@ -25,6 +25,16 @@ request. Keep `APP_KEY` stable and backed up to retain access to encrypted keys.
 Send the key as `Authorization: Bearer <key>`. A key needs the
 `read_<post-type>` scope to read that type:
 
+Post types are exposed by default. Set `$this->showInMerosRest(false)` in a
+post type's configuration to exclude it from API requests and the API-key scope
+picker. Existing key scopes do not override this exclusion.
+
+Browser GET requests that prefer HTML are left to WordPress to render the theme's
+404 page. API clients should send `Accept: application/json`; curl's default
+`Accept: */*` also works. API responses and browser 404s send
+`X-Robots-Tag: noindex, nofollow, noarchive` to discourage search indexing.
+These directives are not a security control; bearer authentication remains required.
+
 - `GET /meros-api/posts/<post-type>` returns a JSON object with `data` and
   `pagination` (`page`, `per_page`, `total`, `total_pages`). `page` defaults to
   1 and `per_page` to 25; `per_page` must be between 1 and 100.
@@ -58,6 +68,87 @@ and `form_settings`. Inspection normalizes single- and double-underscore
 `meros` storage prefixes, including host/template settings containers, and
 removes the storage aliases. Declared sensitive action/settings fields remain
 excluded from API responses.
+
+### Creating and updating posts
+
+Keys require `write_<post-type>` independently of read scopes:
+
+- `POST /meros-api/posts/<post-type>` creates a post, defaulting to `draft`,
+  and returns its inspected JSON with status `201`.
+- `POST /meros-api/posts/<id>` updates a draft, pending, published, or private
+  post and returns its inspected JSON with status `200`.
+
+Send `Content-Type: application/json` and a non-empty JSON object. Writable
+WordPress properties are `post_title`, `post_content`, `post_excerpt`, `post_name`,
+`post_password`, `post_status`, `post_parent`, and `menu_order`. `ID`, `guid`,
+`post_type`, and other server-managed properties cannot be supplied. Read
+restrictions remain unchanged; a successful write does not grant read access.
+
+Exposed metadata uses the same normalized names as inspection. Omitted values
+remain unchanged, while a supplied metadata value (including arrays or objects)
+replaces that value rather than recursively merging it. A supplied `form_settings`
+object replaces the exposed settings; omitted settings revert to their defaults.
+Hidden container values
+are preserved. Form structure is reconstructed through the existing form builder
+and saved in its storage serialization format; template action and setting locks
+are enforced. Action configurations use the normalized `form_actions` array,
+not the editor's internal `__form_data` JSON strings.
+
+`taxonomies` maps associated taxonomy handles to arrays of **existing integer
+term IDs**. Each supplied list replaces that taxonomy's assignments; `[]` clears
+it. Omitted taxonomies are unchanged. Invalid term IDs never create new terms.
+For example:
+
+```json
+{
+  "post_title": "Example post",
+  "post_status": "draft",
+  "taxonomies": {"category": [12, 34]}
+}
+```
+
+Schema validation errors return `422` with an `errors` object. Malformed JSON
+returns `400`, a non-JSON content type returns `415`, and storage/schema failures
+return `500` and are logged without payloads. Writes use WordPress's save APIs
+and a transaction on the WordPress database connection. Database rollback requires
+transactional tables; external side effects performed by WordPress hooks cannot
+be rolled back.
+
+### Generated JSON Schemas
+
+`PostType::getSchema()` now describes the writable API payload using JSON Schema
+2020-12, explicit metadata types, recursive repeater definitions, and reusable
+`$defs` for forms, rows, field groups, and every registered field type. Component
+schemas follow storage serialization and declared PHP types, including nullable
+and union types, rather than guessing types from example/default values.
+Custom components can override `getStorageSchema()` to add more specific constraints.
+Validation uses `opis/json-schema`.
+
+Schemas are cached in `storage/framework/cache/meros-api/schemas/<handle>.json`. A missing
+schema is generated automatically on the first write; corrupt or unreadable
+schemas fail explicitly rather than bypassing validation. Current API visibility
+and template locks are checked separately so cached schemas cannot restore access
+to newly hidden metadata or post types.
+
+Regenerate schemas regularly during development after changing post types,
+metadata definitions, or component/field definitions:
+
+```bash
+wp meros:make schema <posttypehandle>
+wp meros:make schema --all
+```
+
+**After updating the `meros-framework` package, theme developers must also run
+`wp meros:make schema --all`.** Include regeneration in the deployment workflow
+after WordPress has loaded the updated theme/packages. `--all` skips post types
+that opt out of the API.
+
+Generated schemas can also be associated with request JSON files in an editor.
+A versioned first-party schema repository can distribute reusable component
+definitions, while each theme's generated schemas describe its own post types
+and custom metadata. Editor-only `$schema` annotations must be removed before
+posting a payload; the server always selects its own cached schema and never
+fetches a client-supplied schema URL.
 
 ## Forms on custom routes
 

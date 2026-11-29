@@ -17,6 +17,16 @@ interface FormHost {
     public function getHandle(string $format = 'default'): string;
     public function getFormStructure(?int $postId = null, bool $refresh = false): array;
     public function getFormActions(?int $postId = null, bool $refresh = false): array;
+
+    /**
+     * Converts normalized actions into the actions editor's storage representation.
+     *
+     * @param array $actions The normalized configurations.
+     * @param int $postId The owning post ID.
+     * @return array
+     */
+    public function getFormActionsStorageValue(array $actions, int $postId): array;
+
     public function getFormSettings(?int $postId = null, bool $refresh = false): array;
     public function getFormInstance(Post|int $post, array $rows = [], array $availableFields = [], bool $hideSubmitButton = false): FormComponent;
     public function getFormTemplateTitle(?int $postId = null): string;

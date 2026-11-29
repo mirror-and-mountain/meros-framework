@@ -334,7 +334,8 @@ abstract class BaseTheme extends Provider {
                 $options = [];
 
                 if ($pts instanceof Collection && $pts->isNotEmpty()) {
-                    $pts = $pts->mapWithKeys(fn (PostType $pt) => [$pt->getHandle() => $pt->getLabel()])->toArray();
+                    $pts = $pts->filter(fn (PostType $pt): bool => $pt->isShownInMerosRest())
+                        ->mapWithKeys(fn (PostType $pt) => [$pt->getHandle() => $pt->getLabel()])->toArray();
 
                     foreach ($pts as $key => $label) {
                         if ($label === '') {

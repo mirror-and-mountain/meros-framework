@@ -34,6 +34,28 @@ use MM\Meros\Facades\Data\PostMetaDefinitions;
 // Here - setup post type options/settings containers.
 
 class PostType extends Feature implements Makeable, Registrable {
+    protected bool $showInMerosRest = true;
+
+    /**
+     * Controls whether this post type can be accessed through the Meros API.
+     *
+     * @param bool $show Whether to expose the post type.
+     * @return static
+     */
+    final public function showInMerosRest(bool $show): static {
+        $this->showInMerosRest = $show;
+        return $this;
+    }
+
+    /**
+     * Checks whether this post type is exposed through the Meros API.
+     *
+     * @return bool
+     */
+    final public function isShownInMerosRest(): bool {
+        return $this->showInMerosRest;
+    }
+
     /**
      * The post type's handle (name).
      *
@@ -500,6 +522,28 @@ class PostType extends Feature implements Makeable, Registrable {
     }
 
     /**
+     * Retrieves the metadata containers associated with this post type.
+     *
+     * @return array<PostMetaContainer>
+     */
+    final public function getMetaContainers(): array {
+        return array_values(array_filter($this->metaContainers, fn ($container): bool => $container instanceof PostMetaContainer));
+    }
+
+    /**
+     * Retrieves the taxonomy handles associated with this post type.
+     *
+     * @return array<string>
+     */
+    final public function getTaxonomyHandles(): array {
+        return array_values(array_unique(array_merge(
+            $this->args['taxonomies'] ?? [],
+            array_map(fn (Taxonomy $taxonomy): string => $taxonomy->getHandle(), $this->taxonomyFeatures),
+            get_object_taxonomies($this->handle)
+        )));
+    }
+
+    /**
      * Retrieves the fields associated with the post type, if any exist.
      *
      * @param boolean $collect
@@ -538,11 +582,7 @@ class PostType extends Feature implements Makeable, Registrable {
     public function inspect(?int $postId = null, bool $refresh = false, bool $excludeSensitive = false): array {
         $data = [];
         $post = null;
-        $taxonomyHandles = array_values(array_unique(array_merge(
-            $this->args['taxonomies'] ?? [],
-            array_map(fn (Taxonomy $taxonomy): string => $taxonomy->getHandle(), $this->taxonomyFeatures),
-            get_object_taxonomies($this->handle)
-        )));
+        $taxonomyHandles = $this->getTaxonomyHandles();
 
         if (is_int($postId)) {
             $post = Post::with('taxonomies.term')
@@ -620,86 +660,12 @@ class PostType extends Feature implements Makeable, Registrable {
     }
 
     /**
-     * Returns the post type's properties in a schema format.
+     * Returns the writable Meros API JSON Schema, including exposed metadata.
      *
      * @return array
      */
     final public function getSchema(): array {
-        $data = $this->getDefaultProperties();
-
-        $inferSchema = function (mixed $value) use (&$inferSchema): array {
-            if ($value === null) {
-                return ['type' => 'null'];
-            }
-
-            if (is_array($value)) {
-                if ($value === []) {
-                    return [
-                        'type' => 'array',
-                        'items' => [],
-                    ];
-                }
-
-                if (array_is_list($value)) {
-                    $item = reset($value);
-
-                    return [
-                        'type' => 'array',
-                        'items' => $inferSchema($item),
-                    ];
-                }
-
-                $properties = [];
-
-                foreach ($value as $key => $item) {
-                    $properties[(string) $key] = array_merge(
-                        $inferSchema($item),
-                        ['default' => $item]
-                    );
-                }
-
-                return [
-                    'type' => 'object',
-                    'properties' => $properties,
-                ];
-            }
-
-            return [
-                'type' => match (gettype($value)) {
-                    'boolean' => 'boolean',
-                    'integer' => 'integer',
-                    'double' => 'number',
-                    'object' => 'object',
-                    default => 'string',
-                },
-            ];
-        };
-
-        $schema = [];
-
-        $schema['title'] = $this->singularLabel !== ''
-            ? $this->singularLabel
-            : $this->getHandle();
-
-        if ($this->getDescription() !== '') {
-            $schema['description'] = $this->getDescription();
-        }
-
-
-        $schema = array_merge($schema, $inferSchema($data));
-
-        foreach ($this->metaContainers as $container) {
-            if (!($container instanceof PostMetaContainer)) {
-                continue;
-            }
-
-            $schema['properties'] = array_merge(
-                $schema['properties'],
-                $container->getSchema()['schema']['properties'] ?? []
-            );
-        }
-
-        return $schema;
+        return app(\MM\Meros\Support\MerosAPISchemas::class)->generate($this);
     }
 
     /**

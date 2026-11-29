@@ -402,6 +402,7 @@ class FrameworkServiceProvider extends MerosServiceProvider {
             \WP_CLI::add_command('meros:uninstall', $uninstallCli);
             \WP_CLI::add_command('meros:update', $updateCli);
             \WP_CLI::add_command('meros:integration', $integrationCli);
+            \WP_CLI::add_command('meros:make', new \MM\Meros\Scripts\MakeCommands());
 
             if (getenv('MEROS_ENVIRONMENT') === 'true') {
                 $environmentsCli = new \MM\Meros\Scripts\EnvironmentCommands();

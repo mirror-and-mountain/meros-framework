@@ -1083,6 +1083,17 @@ trait UsesForms {
         return [self::FORM_ACTIONS_META_KEY => $rows];
     }
 
+    /**
+     * Converts normalized API actions into the actions editor's storage format.
+     *
+     * @param array $actions The normalized action configurations.
+     * @param int $postId The owning post ID.
+     * @return array
+     */
+    public function getFormActionsStorageValue(array $actions, int $postId): array {
+        return $this->__toStoredFormActions($actions, $postId);
+    }
+
     // =========================================================================
     // Form Settings
     // =========================================================================

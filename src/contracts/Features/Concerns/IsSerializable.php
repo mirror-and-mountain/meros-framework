@@ -108,6 +108,15 @@ trait IsSerializable {
         return $this->resolveArray(true);
     }
 
+    /**
+     * Describes the persistable component properties using their declared PHP types.
+     *
+     * @return array
+     */
+    public function getStorageSchema(): array {
+        return \MM\Meros\Support\ComponentSchema::generate($this, $this->toStorageArray());
+    }
+
     private function resolveArray(bool $forStorage = false): array {
         static $stack = [];
 
