@@ -8,7 +8,7 @@ function controlAnchor(field) {
     if (field.matches('.mforms-repeater-field')) {
         return field.querySelector(':scope > .meros-repeater-scroll');
     }
-    return field.querySelector(':scope > .ql-toolbar, :scope > .ts-wrapper') ||
+    return field.querySelector(':scope > .ql-toolbar, :scope > .ts-wrapper, :scope > .meros-password-control') ||
         field.querySelector(':scope > input:not([type="hidden"]), :scope > select, :scope > textarea');
 }
 
