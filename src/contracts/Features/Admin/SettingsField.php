@@ -116,6 +116,18 @@ final class SettingsField {
     }
 
     /**
+     * Moves an existing field registration to the end of its hook priority.
+     *
+     * @return void
+     */
+    public function __reorder(): void {
+        if ($this->hooked) {
+            $this->unregister();
+            $this->hook();
+        }
+    }
+
+    /**
      * Creates a new instance of SettingsField with the provided Setting and callback.
      *
      * @param Setting      $setting  The Setting instance to associate with this SettingsField.
@@ -221,7 +233,17 @@ final class SettingsField {
         }
         
         $this->field->default($this->setting->getValue(true));
-        echo $this->field->html();
+        $required = $this->isHidden && $this->field->isRequired();
+        if ($required) {
+            $this->field->required(false);
+        }
+        try {
+            echo $this->field->html();
+        } finally {
+            if ($required) {
+                $this->field->required();
+            }
+        }
     }
 
     // =========================================================================

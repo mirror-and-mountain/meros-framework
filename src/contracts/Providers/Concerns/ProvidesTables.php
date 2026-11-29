@@ -141,6 +141,15 @@ trait ProvidesTables {
     }
 
     /**
+     * Returns the cached collection of database tables, initializing it if necessary.
+     *
+     * @return Collection
+     */
+    final protected function getCachedTables(): Collection {
+        return $this->cachedTables ?? $this->cachedTables = $this->tables()->init(null, false);
+    }
+
+    /**
      * Runs the specified operation on the given table or all tables if no table name is provided, based on the provided condition.
      *
      * @param string|null $tableName

@@ -2,7 +2,22 @@
 
 namespace MM\Meros\Tests\Support {
     use MM\Meros\Contracts\Features\Admin\SettingsContainer;
-    use MM\Meros\Contracts\Features\Integrations\OAuthIntegration;
+    use MM\Meros\Contracts\Features\Integrations\Integration;
+    use MM\Meros\Contracts\Features\Integrations\Concerns\UsesOAuth;
+    use MM\Meros\Support\HttpClient;
+    use Illuminate\Http\Client\Response;
+    use GuzzleHttp\Psr7\Response as GuzzleResponse;
+
+    class ReadinessHttpClient extends HttpClient {
+        public array $requests = [];
+        public int $status = 503;
+        public string $body = '{}';
+
+        public function send(array $request): Response {
+            $this->requests[] = $request;
+            return new Response(new GuzzleResponse($this->status, [], $this->body));
+        }
+    }
 
     class ReadinessSettings extends SettingsContainer {
         public function initialiseForTest(string $name): void {
@@ -19,7 +34,9 @@ namespace MM\Meros\Tests\Support {
         }
     }
 
-    class ReadinessOAuth extends OAuthIntegration {
+    class ReadinessOAuth extends Integration {
+        use UsesOAuth;
+        public array $errors = [];
         public function initialiseForTest(string $name, SettingsContainer $settings): void {
             $this->identifier('name', 'snake');
             $this->name = $name;
@@ -27,20 +44,62 @@ namespace MM\Meros\Tests\Support {
             $this->merosSettings = $settings;
             $this->environments = ['sandbox' => 'Sandbox', 'production' => 'Production'];
             $this->currentEnvironmentSettingName = $name . '_current_environment';
-            $this->audience = 'current_user';
         }
 
         protected function getAuthorizationUrl(): string {
             return 'https://authorization.example.test/authorize';
         }
 
-        protected function getAuthorizationParams(): array {
-            return [];
+        protected function getTokenRequestEndpoint(): string {
+            return 'https://authorization.example.test/token';
+        }
+
+        protected function logError(string $title, string $message = '', ?int $code = null): void {
+            $this->errors[] = [$title, $message, $code];
+        }
+    }
+
+    class PublicReadinessOAuth extends ReadinessOAuth {
+        protected function tokenAuthenticationMethod(): string {
+            return 'none';
+        }
+    }
+
+    class BasicReadinessOAuth extends ReadinessOAuth {
+        protected function tokenAuthenticationMethod(): string {
+            return 'client_secret_basic';
+        }
+    }
+
+    class JsonReadinessOAuth extends ReadinessOAuth {
+        protected function getTokenRequestFormat(): string {
+            return 'json';
+        }
+    }
+
+    class JsonRefreshReadinessOAuth extends ReadinessOAuth {
+        protected function getRefreshTokenRequestFormat(): string {
+            return 'json';
         }
     }
 }
 
 namespace {
+    if (!function_exists('admin_url')) {
+        function admin_url(string $path): string {
+            return 'https://example.test/wp-admin/' . $path;
+        }
+    }
+
+    if (!function_exists('esc_html')) {
+        function esc_html(string $value): string {
+            return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+        }
+    }
+
+    if (!defined('MINUTE_IN_SECONDS')) {
+        define('MINUTE_IN_SECONDS', 60);
+    }
     class IntegrationAjaxResponse extends \RuntimeException {
         public function __construct(public bool $success, public array $data = [], public int $status = 200) {
             parent::__construct();
@@ -73,7 +132,7 @@ namespace {
 
     if (!function_exists('current_user_can')) {
         function current_user_can(string $capability): bool {
-            return true;
+            return $GLOBALS['canManageIntegrations'] ?? true;
         }
     }
 

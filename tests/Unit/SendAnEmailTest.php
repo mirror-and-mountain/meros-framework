@@ -176,6 +176,8 @@ namespace MM\Meros\Tests\Unit {
         public function getName(string $format = 'default'): string { return 'test_mailer'; }
         public function getLabel(): string { return 'Test Mailer'; }
         public function ready(?string $capability = null): bool { return $this->available; }
+        /** @return bool */
+        public function prefersHTML(): bool { return false; }
         public function sendMail(array $to, string $subject, string $body, array $cc = [], array $bcc = [], bool $html = false): bool {
             $this->calls[] = [$to, $subject, $body, $cc, $bcc, $html];
             return $this->result;

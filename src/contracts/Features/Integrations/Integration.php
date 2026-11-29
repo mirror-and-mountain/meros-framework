@@ -21,6 +21,8 @@ use MM\Meros\Contracts\Features\Concerns\MakesItems;
 use MM\Meros\Contracts\Features\Concerns\InstantiatesItems;
 
 use MM\Meros\Contracts\Features\Automation\FlowAction;
+use MM\Meros\Contracts\Features\Integrations\Interfaces\CRM;
+use MM\Meros\Contracts\Features\Integrations\Interfaces\Mailer;
 
 use MM\Meros\Facades\Framework;
 use MM\Meros\Facades\Admin\SettingsContainers;
@@ -71,7 +73,19 @@ abstract class Integration extends Feature implements Registrable {
      */
     protected string $currentEnvironment = '';
 
+    /**
+     * The environment override for the integration.
+     *
+     * @var string|null
+     */
     private ?string $environmentOverride = null;
+
+    /**
+     * Environment associated with each registered integration setting.
+     *
+     * @var array<string, string>
+     */
+    private array $settingEnvironments = [];
 
     /**
      * Instantiated flow actions for the integration.
@@ -108,13 +122,6 @@ abstract class Integration extends Feature implements Registrable {
      */
     final protected SettingsContainer $settings;
 
-    private array $configurableSettings = [
-        'baseUrl',
-        'clientId',
-        'clientSecret',
-        'queryableObjects'
-    ];
-
     /**
      * An instance of HttpClient for use when needed.
      * 
@@ -142,10 +149,15 @@ abstract class Integration extends Feature implements Registrable {
 
         $this->resolveMenuPage();
         $this->resolveSettingsContainer();
+        $this->initConfigurationValues();
         $this->initSettings();
         $this->initEnvironmentSwitch();
 
         $this->httpClient = new HttpClient();
+
+        if (method_exists($this, 'initOAuth')) {
+            $this->initOAuth();
+        }
     }
 
     /**
@@ -190,8 +202,9 @@ abstract class Integration extends Feature implements Registrable {
             throw new \RuntimeException('The meros integrations settings container must be an instance of SettingsContainer');
         }
 
-        $integrationCategory = in_array($this->category, ['crm', 'mail', 'general'])
-            ? $this->category
+        $category = $this->getCategory();
+        $integrationCategory = in_array($category, ['crm', 'mail', 'general'], true)
+            ? $category
             : 'general';
 
         $container->add('boolean', function (Setting $setting) use ($integrationCategory, $container) {
@@ -269,6 +282,9 @@ abstract class Integration extends Feature implements Registrable {
             throw new \RuntimeException('The settings container for the integration must implement the SettingsContainer interface.');
         }
 
+        /**
+         * When a setting is added to the container, this callback ensures that environment-specific versions of the setting are properly configured and displayed.
+         */
         $container->onAdd(function (Setting $setting, SettingsContainer $container) {
             $name = $setting->getName();
             $label = $setting->getLabel();
@@ -305,6 +321,7 @@ abstract class Integration extends Feature implements Registrable {
                     $envSetting->name($name . '_' . $handle);
                     $envSetting->label($label . ' (' . ucfirst($handle) . ')');
                     $container->__pushItem($envSetting);
+                    $this->settingEnvironments[$envSetting->getName()] = $handle;
 
                     $envSettingField = $envSetting->getField();
                     
@@ -318,6 +335,7 @@ abstract class Integration extends Feature implements Registrable {
                 }
             }
 
+            $this->settingEnvironments[$setting->getName()] = $currentEnv;
             $this->configureSettingFromConfig($setting, $name, $currentEnv);
         });
 
@@ -325,7 +343,36 @@ abstract class Integration extends Feature implements Registrable {
     }
 
     /**
+     * Initializes locked configuration values before settings are registered.
+     *
+     * @return void
+     */
+    private function initConfigurationValues(): void {
+        $reserved = ['environments', 'allow_configuration', 'force_enabled', 'site_environment', 'allow_environment_switching'];
+        $reserved = array_merge($reserved, $this->adminManagedSettings());
+
+        foreach (array_keys($this->getEnvironments()) as $environment) {
+            $config = $this->getEnvironmentConfig($environment);
+            if (($config['allow_configuration'] ?? true) !== false) {
+                continue;
+            }
+
+            foreach ($config as $name => $value) {
+                if (!in_array($name, $reserved, true)) {
+                    $this->settings->setConfigurationValue($name . '_' . $environment, $value);
+                }
+            }
+        }
+    }
+
+    /**
      * Applies configured defaults and read-only state to a registered setting.
+     *
+     * @param Setting $setting The setting to configure.
+     * @param string  $name The name of the setting.
+     * @param string  $environment The environment for which the setting is being configured.
+     *
+     * @return void
      */
     private function configureSettingFromConfig(Setting $setting, string $name, string $environment): void {
         if (in_array($name, $this->adminManagedSettings(), true)) {
@@ -345,10 +392,6 @@ abstract class Integration extends Feature implements Registrable {
         $allowConfiguration = $settingConfig['allow_configuration']
             ?? $integrationConfig['allow_configuration']
             ?? true;
-        if ($allowConfiguration === false) {
-            $this->settings->setConfigurationValue($setting->getName(), $value);
-        }
-
         $field = $setting->getField();
         if ($field !== null) {
             $field->default($value);
@@ -360,6 +403,8 @@ abstract class Integration extends Feature implements Registrable {
 
     /**
      * Settings that must always be managed in wp-admin rather than configuration.
+     * 
+     * @return array The list of admin-managed setting names.
      */
     protected function adminManagedSettings(): array {
         return [];
@@ -377,6 +422,13 @@ abstract class Integration extends Feature implements Registrable {
         return $config;
     }
 
+    /**
+     * Retrieves the configuration for the specified environment, merged with the integration's base configuration.
+     *
+     * @param string $environment
+     *
+     * @return array
+     */
     private function getEnvironmentConfig(string $environment): array {
         $integrationConfig = $this->getIntegrationConfig();
         $environments = $integrationConfig['environments'] ?? [];
@@ -415,11 +467,17 @@ abstract class Integration extends Feature implements Registrable {
         });
 
         $this->resolveMerosIntegrationSettings();
-        $this->initConfigurableSettings();
-        $this->afterInitConfigurableSettings();
-        $this->initCustomSettings();
-        $this->afterInitCustomSettings();
+        if (method_exists($this, 'configureQueryableObjects')) {
+            $this->configureQueryableObjects();
+        }
+        if (method_exists($this, 'initOAuthSettings')) {
+            $this->initOAuthSettings();
+        }
         do_action("meros_integration_configured_" . $this->name);
+        $this->applySettingsOrder();
+        if (method_exists($this, 'initHeartbeat')) {
+            $this->initHeartbeat();
+        }
     }
 
     // =========================================================================
@@ -427,44 +485,116 @@ abstract class Integration extends Feature implements Registrable {
     // =========================================================================
 
     /**
-     * Initialises configurable settings added to the integration via traits.
+     * Returns setting names in their preferred display order.
+     *
+     * @return array<string> Unsuffixed setting names; omitted settings retain their relative order.
+     */
+    protected function settingsOrder(): array {
+        return [];
+    }
+
+    /**
+     * Applies the integration's preferred order to its settings field registrations.
      *
      * @return void
      */
-    private function initConfigurableSettings(): void {
-        foreach ($this->configurableSettings as $setting) {
-            $method = $this->resolveConfigurableSettingMethod($setting);
-            if ($method) {
-                $this->$method();
+    private function applySettingsOrder(): void {
+        $order = $this->settingsOrder();
+        if ($order === []) {
+            return;
+        }
+
+        $positions = [$this->currentEnvironmentSettingName => -1];
+        $position = 0;
+        foreach ($order as $name) {
+            foreach (array_keys($this->getEnvironments()) as $environment) {
+                $positions[$name . '_' . $environment] = $position;
             }
+            $position++;
+        }
+
+        $settings = $this->settings->getItems();
+        usort($settings, fn (Setting $a, Setting $b): int =>
+            ($positions[$a->getName()] ?? count($order)) <=> ($positions[$b->getName()] ?? count($order))
+        );
+        foreach ($settings as $setting) {
+            $setting->__reorderField();
         }
     }
 
     /**
-     * Can be used by child classes to perform actions after the integration's configurable settings have been initialised.
+     * Short-hand method for adding a string setting to the integration for storing keys.
+     *
+     * @param string  $name
+     * @param string  $label
+     * @param string  $description
+     * @param boolean $encrypted
+     * @param string  $fieldType
+     * @param array   $fieldOptions
      *
      * @return void
      */
-    protected function afterInitConfigurableSettings(): void {
-        // Intended to be overriden by child classes.
+    final protected function key(
+        string $name,
+        string $label,
+        string $description,
+        bool $encrypted = true,
+        string $fieldType = 'password',
+        array $fieldOptions = []
+    ): void {
+        $this->addStringSetting($name, $label, $description, $fieldType, $fieldOptions, $encrypted);
     }
 
     /**
-     * Can be used by implementing classes to add additional settings to the integration.
+     * Adds a string setting with an admin field.
+     *
+     * @param string $name
+     * @param string $label
+     * @param string $description
+     * @param string $fieldType
+     * @param array  $fieldOptions
      *
      * @return void
      */
-    protected function initCustomSettings(): void {
-        // Intended to be overriden by implementing classes.
+    final protected function stringSetting(
+        string $name,
+        string $label,
+        string $description,
+        string $fieldType = 'text',
+        array $fieldOptions = []
+    ): void {
+        $this->addStringSetting($name, $label, $description, $fieldType, $fieldOptions, false);
     }
 
     /**
-     * Can be used by implementing classes to perform actions after any custom settings have been initialised.
+     * Registers a string setting and its field.
+     *
+     * @param string $name
+     * @param string $label
+     * @param string $description
+     * @param string $fieldType
+     * @param array  $fieldOptions
+     * @param bool   $encrypted
      *
      * @return void
      */
-    protected function afterInitCustomSettings(): void {
-        // Intended to be overriden by implementing classes.
+    private function addStringSetting(
+        string $name,
+        string $label,
+        string $description,
+        string $fieldType,
+        array $fieldOptions,
+        bool $encrypted
+    ): void {
+        $this->settings->add('string', function (Setting $setting) use ($name, $label, $description, $fieldType, $fieldOptions, $encrypted) {
+            $setting->name($name);
+            $setting->label($label);
+            $setting->description($description);
+            if ($encrypted) {
+                $setting->encrypt();
+            }
+            $setting->field($fieldType, $fieldOptions);
+        });
     }
 
     /**
@@ -499,10 +629,23 @@ abstract class Integration extends Feature implements Registrable {
         });
     }
 
+    /**
+     * Determines if the integration allows environment switching.
+     *
+     * @return boolean
+     */
     private function allowsEnvironmentSwitching(): bool {
         return ($this->getIntegrationConfig()['allow_environment_switching'] ?? true) !== false;
     }
 
+    /**
+     * Configures the environment switch for the given setting and field.
+     *
+     * @param Setting $setting
+     * @param Field   $field
+     *
+     * @return void
+     */
     private function configureEnvironmentSwitch(Setting $setting, Field $field): void {
         if (!$this->allowsEnvironmentSwitching()) {
             $field->disabled();
@@ -561,6 +704,16 @@ abstract class Integration extends Feature implements Registrable {
         }
 
         return $this->settings;
+    }
+
+    /**
+     * Returns the environment for a registered integration setting.
+     *
+     * @param string $name
+     * @return string|null
+     */
+    final protected function settingEnvironment(string $name): ?string {
+        return $this->settingEnvironments[$name] ?? null;
     }
 
     /**
@@ -659,6 +812,8 @@ abstract class Integration extends Feature implements Registrable {
 
     /**
      * Check local configuration for the current environment without contacting the service.
+     * 
+     * @return bool
      */
     final public function ready(?string $capability = null): bool {
         if (!$this->isEnabled(true)) {
@@ -671,30 +826,17 @@ abstract class Integration extends Feature implements Registrable {
 
     /**
      * Override to check integration-specific credentials or capabilities.
+     *
+     * @param string|null $capability
+     *
+     * @return bool
      */
     protected function isReady(?string $capability): bool {
         if ($capability !== null) {
             throw new \InvalidArgumentException("Unknown integration capability '{$capability}'.");
         }
 
-        return true;
-    }
-
-    /**
-     * Resolves the configuration method for a configurable setting added to the integration
-     * via a trait, if it exists.
-     *
-     * @param string $setting
-     *
-     * @return string|null
-     */
-    final protected function resolveConfigurableSettingMethod(string $setting): ?string {
-        $method = 'configure' . ucfirst($setting);
-        if (method_exists($this, $method)) {
-            return $method;
-        }
-
-        return null;
+        return !method_exists($this, 'isOAuthReady') || $this->isOAuthReady();
     }
 
     /**
@@ -789,6 +931,12 @@ abstract class Integration extends Feature implements Registrable {
      * @return string
      */
     final public function getCategory(): string {
+        if ($this instanceof Mailer) {
+            return 'mail';
+        }
+        if ($this instanceof CRM) {
+            return 'crm';
+        }
         return $this->category;
     }
 

@@ -65,6 +65,17 @@ class Setting extends DataItem {
         $this->settingsField = null;
     }
 
+    /**
+     * Moves the associated settings field to the end of its hook priority.
+     *
+     * @return void
+     */
+    final public function __reorderField(): void {
+        if ($this->settingsField !== null) {
+            $this->settingsField->__reorder();
+        }
+    }
+
     // =========================================================================
     // Initialisation
     // =========================================================================

@@ -3,7 +3,8 @@
 namespace MM\Meros\Scripts;
 
 use InvalidArgumentException;
-use MM\Meros\Contracts\Features\Integrations\OAuthIntegration;
+use MM\Meros\Contracts\Features\Integrations\Integration;
+use MM\Meros\Contracts\Features\Integrations\Concerns\UsesOAuth;
 use MM\Meros\Facades\Integrations;
 
 class IntegrationCommands {
@@ -87,7 +88,7 @@ class IntegrationCommands {
     }
 
     /**
-     * @return array{OAuthIntegration, string}
+     * @return array{Integration, string}
      */
     private function resolveIntegration(array $args): array {
         if (count($args) < 1 || count($args) > 2) {
@@ -100,7 +101,7 @@ class IntegrationCommands {
             $this->fail($exception->getMessage());
         }
 
-        if (!$integration instanceof OAuthIntegration) {
+        if (!in_array(UsesOAuth::class, class_uses_recursive($integration), true)) {
             $this->fail("Integration '{$args[0]}' does not support OAuth connections.");
         }
 

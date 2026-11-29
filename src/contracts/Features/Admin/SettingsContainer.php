@@ -88,6 +88,14 @@ class SettingsContainer extends DataContainer {
     // DataItem Management
     // =========================================================================
 
+    /**
+     * Sets a configuration value for the specified key within the settings container.
+     *
+     * @param string $key
+     * @param mixed  $value
+     *
+     * @return void
+     */
     final public function setConfigurationValue(string $key, mixed $value): void {
         $this->configurationValues[$key] = $value;
     }

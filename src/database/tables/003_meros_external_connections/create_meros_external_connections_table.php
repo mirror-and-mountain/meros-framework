@@ -13,7 +13,8 @@ return new class extends TableCreator {
             $table->id();
             $table->string('label')->unique();
             $table->string('integration_id')->index();
-            $table->string('environment')->nullable()->index()->default('default');
+            $table->string('environment')->index()->default('default');
+            $table->unique(['integration_id', 'environment'], 'meros_connections_integration_environment_unique');
             $table->foreignId('user_id')->nullable()->index()->constrained('users')->nullOnDelete();
             $table->text('api_key')->nullable();
             $table->text('access_token')->nullable();

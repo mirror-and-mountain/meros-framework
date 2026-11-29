@@ -1,13 +1,12 @@
 <?php
 
-namespace MM\Meros\Contracts\Features\Integrations;
+namespace MM\Meros\Contracts\Features\Integrations\Concerns;
 
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Str;
 use Carbon\Carbon;
 
 use MM\Meros\Contracts\Features\Admin\Page;
-use MM\Meros\Contracts\Features\Admin\Setting;
 
 use MM\Meros\App\Models\ExternalConnection;
 use MM\Meros\Facades\Support\Context;
@@ -15,27 +14,18 @@ use MM\Meros\Facades\Support\Context;
 use MM\Meros\Facades\Components\Fields;
 use MM\Meros\App\Components\Fields\Repeater;
 
-abstract class OAuthIntegration extends Integration {
+trait UsesOAuth {
     private const ENVIRONMENT_STATE_PREFIX = 'meros_env_';
     private const AUTHORIZATION_STATE_TTL = 600;
 
-    /**
-     * The url that receives the integration's authorization callback.
-     * 
-     * @var string
-     */
-    final protected string $callbackUrl;
-
-    /**
-     * Configuration for the integration's callback_url setting.
-     *
-     * @var array
-     */
-    protected array $callbackUrlSetting = [
-        'name'        => 'return_url',
-        'label'       => 'Return URL',
-        'description' => 'The URL you are redirected to after authorizing the integration. This URL should typically be set in the application\'s OAuth settings.'
-    ];
+    protected string $clientIdLabel = 'Client ID';
+    protected string $clientIdDescription = "The application's client ID.";
+    protected string $clientIdPlaceholder = '';
+    protected string $clientIdDefault = '';
+    protected string $clientSecretLabel = 'Client Secret';
+    protected string $clientSecretDescription = "The application's client secret.";
+    protected string $clientSecretPlaceholder = '';
+    protected string $clientSecretDefault = '';
 
     protected array $authorizationErrorKeys = [
         'error',
@@ -68,56 +58,37 @@ abstract class OAuthIntegration extends Integration {
      */
     private int $heartbeatTokenAgeHours = 120;
 
-    /**
-     * An array of ExternalConnection models representing the current connections for this integration and environment.
-     *
-     * @var array<ExternalConnection>
-     */
-    private array $connections = [];
-
-    /**
-     * Indicates whether multiple connections are allowed per environment for this integration.
-     *
-     * @var boolean
-     */
-    protected bool $multipleConnectionsPerEnvironment = false;
-
-    /**
-     * Indicates whether connections for this integration are shared across all users or specific to the current user.
-     *
-     * @var string
-     */
-    protected string $audience = 'all_users'; // or 'current_user'
-
     // ===================================================================================
     // Initialisation
     // ===================================================================================
 
-    final protected function init(): void {
-        parent::init();
-
-        $this->callbackUrl = admin_url(
-            "admin-post.php?action=meros_integration_oauth_authorisation_callback_{$this->getName()}"
-        );
-
-        $this->initConnections();
+    /**
+     * Initializes the OAuth callback and connection lifecycle.
+     *
+     * @return void
+     */
+    final protected function initOAuth(): void {
         $this->initAuthorisationCallback();
         $this->initAuthorisationReturnCallback();
         $this->initRevokeConnectionCallback();
     }
 
-    final protected function whenConfigured(): void {
-        parent::whenConfigured();
-        $this->initHeartbeat();
-    }
-
     /**
-     * Initialises the connections for this integration and environment.
+     * Loads connections for the current environment, or reports a missing table.
      *
-     * @return void
+     * @return array|null
      */
-    private function initConnections(): void {
-        $this->connections = ExternalConnection::where('integration_id', $this->getName())
+    private function loadConnections(): ?array {
+        $model = new ExternalConnection();
+        if (!$model->getConnection()->getSchemaBuilder()->hasTable($model->getTable())) {
+            $this->logError(
+                'OAuth connection table missing',
+                'Install the framework tables before configuring OAuth connections.'
+            );
+            return null;
+        }
+
+        return $model->newQuery()->where('integration_id', $this->getName())
             ->where('environment', $this->getCurrentEnvironment())
             ->get()
             ->toArray();
@@ -179,6 +150,11 @@ abstract class OAuthIntegration extends Integration {
                 exit;
             }
 
+            if (!current_user_can('manage_options')) {
+                wp_send_json_error(['message' => 'You cannot manage integration connections.'], 403);
+                exit;
+            }
+
             $connectionId = $_POST['connection_id'] ?? null;
 
             if (!$connectionId) {
@@ -186,7 +162,7 @@ abstract class OAuthIntegration extends Integration {
                 exit;
             }
 
-            $connection = ExternalConnection::find($connectionId);
+            $connection = ExternalConnection::where('integration_id', $this->getName())->find($connectionId);
 
             if (!$connection) {
                 wp_send_json_error(['message' => 'Connection not found.'], 404);
@@ -217,29 +193,45 @@ abstract class OAuthIntegration extends Integration {
      *
      * @return void
      */
-    final protected function afterInitConfigurableSettings(): void {
-        // The callback url setting
-        $this->settings()->add('string', function (Setting $setting) {
-            $setting->name('return_url');
-            $setting->label('Return URL');
-            $setting->description('This is the url users are returned to after authorising a new connection to the service. It should usually be copied and pasted from here into your application\'s settings.');
-            $setting->field('url', [
-                'readonly' => true,
-                'default'  => $this->callbackUrl
+    final protected function initOAuthSettings(): void {
+        $authentication = $this->tokenAuthenticationMethod();
+        if (!in_array($authentication, ['client_secret_post', 'client_secret_basic', 'none'], true)) {
+            throw new \InvalidArgumentException("Unsupported OAuth client authentication method '{$authentication}'.");
+        }
+
+        $this->key('client_id', $this->clientIdLabel, $this->clientIdDescription, true, 'text', [
+            'placeholder' => $this->clientIdPlaceholder,
+            'default' => $this->clientIdDefault,
+            'required' => true,
+        ]);
+        if ($authentication !== 'none') {
+            $this->key('client_secret', $this->clientSecretLabel, $this->clientSecretDescription, true, 'password', [
+                'placeholder' => $this->clientSecretPlaceholder,
+                'default' => $this->clientSecretDefault,
+                'required' => true,
             ]);
-        });
+        }
 
         $this->configureSettingsPage();
+    }
 
-        add_action('admin_init', function () {
-            $returnUrl = $this->settings('return_url');
+    /**
+     * Returns the URL that receives the OAuth authorization callback.
+     *
+     * @return string
+     */
+    final protected function getCallbackUrl(): string {
+        return admin_url("admin-post.php?action=meros_integration_oauth_authorisation_callback_{$this->getName()}");
+    }
 
-            if ($returnUrl !== $this->callbackUrl) {
-                $this->settings->setItemValue(
-                    'return_url_' . $this->getCurrentEnvironment(), $this->callbackUrl
-                );
-            }
-        });
+    /**
+     * Displays the generated callback URL for registration with the provider.
+     *
+     * @return void
+     */
+    private function renderCallbackUrl(): void {
+        echo '<p><strong>Return URL:</strong> <code>' . esc_html($this->getCallbackUrl()) . '</code><br>';
+        echo '<span class="description">Copy this URL into your application\'s OAuth settings.</span></p>';
     }
 
     /**
@@ -248,7 +240,6 @@ abstract class OAuthIntegration extends Integration {
      * @return void
      */
     private function configureSettingsPage(): void {
-        $this->getConnectionsRepeater();
         $page = $this->menuPage;
 
         $page->hideSettings();
@@ -277,7 +268,9 @@ abstract class OAuthIntegration extends Integration {
             if (!empty($this->instructions)) {
                 echo '<p class="meros-integration-instructions">' . $this->instructions . '</p>';
             }
-                
+
+            $this->renderCallbackUrl();
+
             echo '<form method="post" action="options.php">';
             settings_fields($page->getOptionGroup());
             do_settings_sections($page->getSlug());
@@ -302,11 +295,16 @@ abstract class OAuthIntegration extends Integration {
      * @return string
      */
     private function getConnectionsRepeater(): string {
+        $connections = $this->loadConnections();
+        if ($connections === null) {
+            return '<div class="notice notice-error"><p>OAuth connections are unavailable. Install the framework tables before connecting this integration.</p></div>';
+        }
+
         $heartbeat     = $this->usesRefreshHeartbeat;
         $maxAgeHours   = $this->heartbeatTokenAgeHours;
         $repeaterValue = [];
 
-        foreach ($this->connections as $connection) {
+        foreach ($connections as $connection) {
             $row = [
                 'connection_id'             => $connection['id'],
                 'connection_integration_id' => $connection['integration_id'],
@@ -430,93 +428,47 @@ abstract class OAuthIntegration extends Integration {
         }
     }
 
-    /**
-     * Sets whether multiple connections are allowed per environment for this integration.
-     *
-     * @param boolean $allow
-     *
-     * @return void
-     */
-    final public function allowMultipleConnections(bool $allow = true): void {
-        $this->multipleConnectionsPerEnvironment = $allow;
-    }
-
-    /**
-     * Sets whether connections for this integration are shared across all users or specific to the current user.
-     *
-     * @param string $scope Either 'all_users' or 'current_user'
-     *
-     * @return void
-     */
-    final public function audience(string $scope): void {
-        if (!in_array($scope, ['all_users', 'current_user'])) {
-            return;
-        }
-
-        $this->audience = $scope;
-    }
-
-    /**
-     * Returns whether connections for this integrations are available for the given scope.
-     * If no scope is provided, the method will return the integration's audience.
-     *
-     * @return string|bool
-     */
-    final public function connectionsAreFor(?string $scope = null): string|bool {
-        if ($scope === null) {
-            return $this->audience;
-        }
-
-        return $this->audience === $scope;
-    }
-
     // ===================================================================================
     // PKCE Configuration
     // ===================================================================================
     
     /**
-     * Returns the transient key for storing the PKCE code verifier.
+     * Returns the transient key for the verifier for an authorization attempt.
      *
+     * @param string $state
      * @return string
      */
-    protected function getPkceTransientKey(): string {
-        return 'meros_pkce_' . $this->getName() . '_' . get_current_user_id();
+    private function getPkceTransientKey(string $state): string {
+        return 'meros_pkce_' . $this->getName() . '_' . hash('sha256', $state);
     }
 
     /**
-     * Generates or retrieves the PKCE code verifier for this connection attempt.
-     * Verifier survives across the authorization round-trip (start → callback).
+     * Generates and stores a PKCE verifier for an authorization attempt.
      *
+     * @param string $state
      * @return string
      */
-    protected function getPkceCodeVerifier(): string {
-        $verifier = get_transient($this->getPkceTransientKey());
-
-        if (!is_string($verifier) || $verifier === '') {
-            // RFC 7636: 43-128 unreserved characters [A-Z a-z 0-9 - _ . ~]
-            $verifier = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
-            set_transient($this->getPkceTransientKey(), $verifier, 10 * MINUTE_IN_SECONDS);
+    private function createPkceCodeVerifier(string $state): string {
+        $verifier = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        if (set_transient($this->getPkceTransientKey($state), $verifier, self::AUTHORIZATION_STATE_TTL) !== true) {
+            throw new \RuntimeException('Unable to store the OAuth PKCE verifier.');
         }
-
         return $verifier;
     }
 
     /**
-     * Generates the PKCE code challenge from the verifier using S256 (SHA256).
+     * Retrieves and consumes the verifier for a validated authorization attempt.
      *
+     * @param string $state
      * @return string
      */
-    protected function getPkceCodeChallenge(): string {
-        $verifier = $this->getPkceCodeVerifier();
-        $hash     = hash('sha256', $verifier, true);
-        return rtrim(strtr(base64_encode($hash), '+/', '-_'), '=');
-    }
-
-    /**
-     * Clears the stored PKCE code verifier after successful token exchange.
-     */
-    protected function burnPkceCodeVerifier(): void {
-        delete_transient($this->getPkceTransientKey());
+    private function consumePkceCodeVerifier(string $state): string {
+        $key = $this->getPkceTransientKey($state);
+        $verifier = get_transient($key);
+        if (!is_string($verifier) || $verifier === '' || delete_transient($key) !== true) {
+            throw new \RuntimeException('The OAuth PKCE verifier is missing or expired.');
+        }
+        return $verifier;
     }
 
     // ===================================================================================
@@ -535,14 +487,16 @@ abstract class OAuthIntegration extends Integration {
 
     /**
      * Starts OAuth authorization for a specific environment without changing the saved selection.
+     *
+     * @param string $environment
+     *
+     * @return string
      */
     final public function startAuthFlowForEnvironment(string $environment): string {
-        $connections = $this->connections;
         $this->overrideEnvironment($environment);
 
         try {
             $state = self::ENVIRONMENT_STATE_PREFIX . bin2hex(random_bytes(32));
-            $this->initConnections();
             $url = $this->buildAuthorizationUrl($state);
             if ($url !== '') {
                 $stored = set_transient($this->environmentStateKey($state), [
@@ -557,23 +511,28 @@ abstract class OAuthIntegration extends Integration {
             return $url;
         } finally {
             $this->clearEnvironmentOverride();
-            $this->connections = $connections;
         }
     }
 
-    private function buildAuthorizationUrl(?string $state = null): string {
+    /**
+     * Builds the full authorization URL with the given state.
+     *
+     * @param string $state
+     *
+     * @return string
+     */
+    private function buildAuthorizationUrl(string $state): string {
         if ($this->canConnect() === false) {
             return '';
         }
 
         $params = $this->getAuthorizationParams();
-        if ($state !== null) {
-            $params['state'] = $state;
-        }
+        $params['state'] = $state;
 
         // Append PKCE params if enabled
-        if ($this->usesPKCE) {
-            $params['code_challenge']        = $this->getPkceCodeChallenge();
+        if ($this->usesPKCE || $this->tokenAuthenticationMethod() === 'none') {
+            $verifier = $this->createPkceCodeVerifier($state);
+            $params['code_challenge']        = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
             $params['code_challenge_method'] = 'S256';
         }
 
@@ -584,29 +543,39 @@ abstract class OAuthIntegration extends Integration {
     }
 
     /**
-     * Returns the application's authorization URL. In most cases, this method needs to be
-     * overidden by implementing classes to provide the absolute URL needed to begin the authorization process
-     * with their application.
+     * Returns the provider's authorization endpoint.
      *
      * @return string
      */
-    protected function getAuthorizationUrl(): string {
-        return '{base_url}/oauth/authorize';
-    }
+    abstract protected function getAuthorizationUrl(): string;
 
     /**
-     * Returns an array of parameters to be sent with the application's authorization URL as part of the authorization flow.
-     * In most cases, this method needs to be overidden by implementing classes to provide the correct
-     * paramaters for their application.
+     * Returns the standard authorization request parameters.
      *
      * @return array
      */
     protected function getAuthorizationParams(): array {
-        return [
+        $params = [
             'client_id'     => '{client_id}',
-            'redirect_uri'  => '{return_url}',
+            'redirect_uri'  => $this->getCallbackUrl(),
             'response_type' => 'code'
         ];
+
+        $scopes = $this->authorizationScopes();
+        if ($scopes !== []) {
+            $params['scope'] = implode(' ', $scopes);
+        }
+
+        return $params;
+    }
+
+    /**
+     * Returns the OAuth scopes requested during authorization.
+     *
+     * @return array<string>
+     */
+    protected function authorizationScopes(): array {
+        return [];
     }
 
     /**
@@ -631,7 +600,8 @@ abstract class OAuthIntegration extends Integration {
         }
 
         if (is_array($error) && !empty($error)) {
-            $this->logOauthError($error[0], $error[1] ?? '', (string) $error[2] ?? null);
+            $code = isset($error[2]) && is_numeric($error[2]) ? (int) $error[2] : null;
+            $this->logOauthError($error[0], $error[1] ?? '', $code);
             $this->redirect('error', $error[0]);
         }
 
@@ -644,7 +614,7 @@ abstract class OAuthIntegration extends Integration {
         }
 
         // Exchange the authorisation code for an access token
-        $response = $this->exchangeCodeForToken($code);
+        $response = $this->exchangeCodeForToken($code, $params['state']);
 
         // Store the token response 
         $this->storeToken($response);
@@ -653,6 +623,13 @@ abstract class OAuthIntegration extends Integration {
         $this->redirect('success');
     }
 
+    /**
+     * Resolves the environment for the authorization attempt based on the provided parameters.
+     *
+     * @param array $params
+     *
+     * @return string
+     */
     private function resolveAuthorizationEnvironment(array $params): string {
         $state = $params['state'] ?? null;
         if (!is_string($state) || !str_starts_with($state, self::ENVIRONMENT_STATE_PREFIX)) {
@@ -684,6 +661,13 @@ abstract class OAuthIntegration extends Integration {
         return $attempt['environment'];
     }
 
+    /**
+     * Returns the transient key used to store the environment state for the given authorization state.
+     *
+     * @param string $state
+     *
+     * @return string
+     */
     private function environmentStateKey(string $state): string {
         return 'meros_oauth_environment_' . $this->getName() . '_' . hash('sha256', $state);
     }
@@ -740,10 +724,11 @@ abstract class OAuthIntegration extends Integration {
      * Exchanges an authorisation code passed from the authorisation callback for an access token.
      *
      * @param string $code
+     * @param string $state
      *
      * @return array
      */
-    private function exchangeCodeForToken(string $code): array {
+    private function exchangeCodeForToken(string $code, string $state): array {
         // Get the token endpoint url
         $endpoint = $this->buildRequestUrl($this->getTokenRequestEndpoint());
 
@@ -761,21 +746,25 @@ abstract class OAuthIntegration extends Integration {
         // Build overrides — include PKCE verifier if enabled
         $overrides = ['code' => $code];
 
-        if ($this->usesPKCE) {
-            $overrides['code_verifier'] = $this->getPkceCodeVerifier();
-            // Single-use: burn the verifier after consumption
-            $this->burnPkceCodeVerifier();
+        if ($this->usesPKCE || $this->tokenAuthenticationMethod() === 'none') {
+            try {
+                $overrides['code_verifier'] = $this->consumePkceCodeVerifier($state);
+            } catch (\RuntimeException $exception) {
+                $this->logOauthError($exception->getMessage());
+                $this->redirect('error', $exception->getMessage());
+            }
         }
 
         // Build the request payload
         $payload = $this->buildRequestPayload($this->getTokenRequestPayload(), $overrides);
+        $this->applyTokenClientAuthentication($headers, $payload);
 
         $response = $this->httpClient->send([
             'method'  => $method,
             'url'     => $endpoint,
             'headers' => $headers,
             'payload' => $payload,
-            'format'  => $payload['format'] ?? 'form'
+            'format'  => $this->validateTokenRequestFormat($this->getTokenRequestFormat())
         ]);
 
         if (!$response->successful()) {
@@ -789,14 +778,11 @@ abstract class OAuthIntegration extends Integration {
     }
 
     /**
-     * Returns the application's token request endpoint. In most cases, this method needs to be
-     * overidden by implementing classes to provide the absolute URL needed to request a token from their application.
+     * Returns the provider's token endpoint.
      *
      * @return string
      */
-    protected function getTokenRequestEndpoint(): string {
-        return '{base_url}/oauth/token';
-    }
+    abstract protected function getTokenRequestEndpoint(): string;
 
     /**
      * Returns the HTTP method used to request a token. This method should return either 'POST' or 'GET'.
@@ -815,8 +801,67 @@ abstract class OAuthIntegration extends Integration {
     protected function getTokenRequestHeaders(): array {
         return [
             'Accept'       => 'application/json',
-            'Content-Type' => 'application/x-www-form-urlencoded'
+            'Content-Type' => $this->getTokenRequestFormat() === 'json'
+                ? 'application/json'
+                : 'application/x-www-form-urlencoded'
         ];
+    }
+
+    /**
+     * Returns the token endpoint's client authentication method.
+     *
+     * @return string One of client_secret_post, client_secret_basic, or none.
+     */
+    protected function tokenAuthenticationMethod(): string {
+        return 'client_secret_post';
+    }
+
+    /**
+     * Returns the token request body format.
+     *
+     * @return string Either form or json.
+     */
+    protected function getTokenRequestFormat(): string {
+        return 'form';
+    }
+
+    /**
+     * Validates the token request encoding.
+     *
+     * @param string $format
+     *
+     * @return string
+     */
+    private function validateTokenRequestFormat(string $format): string {
+        if (!in_array($format, ['form', 'json'], true)) {
+            throw new \InvalidArgumentException("Unsupported OAuth token request format '{$format}'.");
+        }
+        return $format;
+    }
+
+    /**
+     * Applies the configured OAuth client authentication to a token request.
+     *
+     * @param array $headers
+     * @param array $payload
+     *
+     * @return void
+     */
+    private function applyTokenClientAuthentication(array &$headers, array &$payload): void {
+        $method = $this->tokenAuthenticationMethod();
+        if ($method === 'client_secret_basic') {
+            $id = $this->settings('client_id', true);
+            $secret = $this->settings('client_secret', true);
+            if (!is_string($id) || $id === '' || !is_string($secret) || $secret === '') {
+                throw new \RuntimeException('OAuth client ID and secret are required for client_secret_basic.');
+            }
+            $headers['Authorization'] = 'Basic ' . base64_encode(urlencode($id) . ':' . urlencode($secret));
+            unset($payload['client_id'], $payload['client_secret']);
+        } elseif ($method === 'none') {
+            unset($payload['client_secret']);
+        } elseif ($method !== 'client_secret_post') {
+            throw new \InvalidArgumentException("Unsupported OAuth client authentication method '{$method}'.");
+        }
     }
 
     /**
@@ -835,16 +880,13 @@ abstract class OAuthIntegration extends Integration {
      * @return array
      */
     protected function getTokenRequestPayload(): array {
-        $payload =  [
+        $payload = [
             'grant_type'   => 'authorization_code',
-            'redirect_uri' => '{return_url}'
+            'redirect_uri' => $this->getCallbackUrl(),
+            'client_id'    => '{client_id}',
         ];
 
-        if ($this->resolveConfigurableSettingMethod('clientId') !== null) {
-            $payload['client_id'] = '{client_id}';
-        }
-
-        if ($this->resolveConfigurableSettingMethod('clientSecret') !== null) {
+        if ($this->tokenAuthenticationMethod() === 'client_secret_post') {
             $payload['client_secret'] = '{client_secret}';
         }
 
@@ -860,12 +902,22 @@ abstract class OAuthIntegration extends Integration {
      * @return array
      */
     protected function parseTokenResponse(array $response): array {
+        $issuedAt = $response['issued_at'] ?? null;
+        $expiresAt = $response['expires_at'] ?? null;
+        if ($expiresAt === null && isset($response['expires_in']) && is_numeric($response['expires_in']) && (int) $response['expires_in'] > 0) {
+            $issuedAt = $issuedAt ?? time();
+            $issuedTimestamp = $this->resolveTimestamp($issuedAt);
+            if ($issuedTimestamp !== null) {
+                $expiresAt = $issuedTimestamp->copy()->addSeconds((int) $response['expires_in'])->getTimestamp();
+            }
+        }
+
         return [
             'access_token'  => $response['access_token'] ?? null,
             'id_token'      => $response['id_token'] ?? null,
             'refresh_token' => $response['refresh_token'] ?? null,
-            'issued_at'     => $response['issued_at'] ?? null,
-            'expires_at'    => $response['expires_at'] ?? null,
+            'issued_at'     => $issuedAt,
+            'expires_at'    => $expiresAt,
             'scope'         => $response['scope'] ?? null
         ];
     }
@@ -891,9 +943,9 @@ abstract class OAuthIntegration extends Integration {
                 [
                     'integration_id' => $this->getName(),
                     'environment'    => $this->getCurrentEnvironment(),
-                    'user_id'        => get_current_user_id(),
                 ],
                 [
+                    'user_id'          => get_current_user_id(),
                     'label'            => $this->getLabel() . ' ' . now()->format('Y-m-d H:i:s'),
                     'is_active'        => true,
                     'access_token'     => $accessToken,
@@ -918,9 +970,6 @@ abstract class OAuthIntegration extends Integration {
                     }, ARRAY_FILTER_USE_KEY),
                 ]
             );
-
-            // Invalidate local cache so subsequent requests in this cycle see the new token
-            $this->initConnections();
         } else {
             $error = 'Access token not found in the token response.';
             $this->logOauthError($error);
@@ -963,13 +1012,44 @@ abstract class OAuthIntegration extends Integration {
     /**
      * Attempts to refresh the integration's access token using the current connection's refresh token if it exists.
      *
+     * @param string|null $failedAccessToken Access token rejected by the provider, if applicable.
      * @return string|null
      */
-    protected function refreshToken(): ?string {
-        $connection   = $this->getConnection();
-        $refreshToken = $this->getRefreshToken();
+    protected function refreshToken(?string $failedAccessToken = null): ?string {
+        $observed = $this->getConnection();
+        if (!is_array($observed) || !isset($observed['id'])) {
+            $this->logOauthError('Cannot refresh access token: no connection is stored.');
+            return null;
+        }
 
-        if (!is_array($connection) || $refreshToken === null) {
+        $database = (new ExternalConnection())->getConnection();
+        return $database->transaction(function () use ($observed, $failedAccessToken): ?string {
+            $model = ExternalConnection::whereKey($observed['id'])->lockForUpdate()->first();
+            if (!$model || $model->status !== 'connected' || !$model->is_active) {
+                $this->logOauthError('Cannot refresh access token: the connection is no longer active.');
+                return null;
+            }
+
+            $connection = $model->toArray();
+            $previousToken = $failedAccessToken ?? ($observed['access_token'] ?? null);
+            if ($previousToken !== null && $connection['access_token'] !== $previousToken) {
+                return $connection['access_token'];
+            }
+
+            return $this->refreshLockedConnection($connection);
+        });
+    }
+
+    /**
+     * Refreshes a connection while its database row is locked.
+     *
+     * @param array $connection
+     * @return string|null
+     */
+    private function refreshLockedConnection(array $connection): ?string {
+        $refreshToken = $connection['refresh_token'] ?? null;
+
+        if (!is_string($refreshToken) || $refreshToken === '') {
             $this->logOauthError('Cannot refresh access token: no refresh token is stored for this connection.');
             return null;
         }
@@ -993,13 +1073,14 @@ abstract class OAuthIntegration extends Integration {
         $payload = $this->buildRequestPayload($this->getRefreshTokenRequestPayload(), [
             'refresh_token' => $refreshToken
         ]);
+        $this->applyTokenClientAuthentication($headers, $payload);
 
         $response = $this->httpClient->send([
             'method'  => $method,
             'url'     => $endpoint,
             'headers' => $headers,
             'payload' => $payload,
-            'format'  => $payload['format'] ?? 'form'
+            'format'  => $this->validateTokenRequestFormat($this->getRefreshTokenRequestFormat())
         ]);
 
         if (!$response->successful()) {
@@ -1064,6 +1145,15 @@ abstract class OAuthIntegration extends Integration {
     }
 
     /**
+     * Returns the refresh token request body format.
+     *
+     * @return string Either form or json.
+     */
+    protected function getRefreshTokenRequestFormat(): string {
+        return $this->getTokenRequestFormat();
+    }
+
+    /**
      * Returns the expected format of a (refresh) token request response.
      *
      * @return string
@@ -1078,7 +1168,16 @@ abstract class OAuthIntegration extends Integration {
      * @return array
      */
     protected function getRefreshTokenRequestHeaders(): array {
-        return $this->getTokenRequestHeaders();
+        $headers = $this->getTokenRequestHeaders();
+        $defaultTokenContentType = $this->getTokenRequestFormat() === 'json'
+            ? 'application/json'
+            : 'application/x-www-form-urlencoded';
+        if (($headers['Content-Type'] ?? null) === $defaultTokenContentType) {
+            $headers['Content-Type'] = $this->getRefreshTokenRequestFormat() === 'json'
+                ? 'application/json'
+                : 'application/x-www-form-urlencoded';
+        }
+        return $headers;
     }
 
     /**
@@ -1090,13 +1189,10 @@ abstract class OAuthIntegration extends Integration {
     protected function getRefreshTokenRequestPayload(): array {
         $payload = [
             'grant_type' => 'refresh_token',
+            'client_id' => '{client_id}',
         ];
 
-        if ($this->resolveConfigurableSettingMethod('clientId') !== null) {
-            $payload['client_id'] = '{client_id}';
-        }
-
-        if ($this->resolveConfigurableSettingMethod('clientSecret') !== null) {
+        if ($this->tokenAuthenticationMethod() === 'client_secret_post') {
             $payload['client_secret'] = '{client_secret}';
         }
 
@@ -1138,7 +1234,7 @@ abstract class OAuthIntegration extends Integration {
      *
      * @return void
      */
-    private function initHeartbeat(): void {
+    final protected function initHeartbeat(): void {
         $enabled = $this->usesRefreshHeartbeat;
         if ($enabled === false) return;
 
@@ -1160,7 +1256,7 @@ abstract class OAuthIntegration extends Integration {
             $issuedAt = $connection['token_issued_at'] ? Carbon::parse($connection['token_issued_at']) : null;
 
             if ($issuedAt === null || $issuedAt->diffInHours(now()) >= $maxAge) {
-                $this->refreshToken();
+                $this->refreshToken($connection['access_token'] ?? null);
             }
         });
 
@@ -1237,7 +1333,12 @@ abstract class OAuthIntegration extends Integration {
                 );
             }
 
-            $endpoint .= '?' . http_build_query($queryParams);
+            $parts = explode('#', $endpoint, 2);
+            $separator = str_contains($parts[0], '?') ? (str_ends_with($parts[0], '?') || str_ends_with($parts[0], '&') ? '' : '&') : '?';
+            $endpoint = $parts[0] . $separator . http_build_query($queryParams);
+            if (isset($parts[1])) {
+                $endpoint .= '#' . $parts[1];
+            }
         }
 
         return $endpoint;
@@ -1312,7 +1413,7 @@ abstract class OAuthIntegration extends Integration {
     // ===================================================================================
 
     /**
-     * Logs an oauth specific error and updates the current connection in the db
+     * Logs an OAuth error without changing an existing connection's status.
      *
      * @param string       $title
      * @param string       $message
@@ -1321,17 +1422,8 @@ abstract class OAuthIntegration extends Integration {
      * @return void
      */
     private function logOauthError(string $title, string $message = '', ?int $code = null): void {
-        parent::logError($title, $message, $code);
+        $this->logError($title, $message, $code);
 
-        $connection = $this->getConnection();
-        if (is_array($connection)) {
-            $this->updateConnection($connection['id'], [
-                'status'        => 'error',
-                'status_reason' => 'An error occured',
-                'last_error'    => $title,
-                'last_error_at' => now()->toString()
-            ]);
-        }
     }
 
     /**
@@ -1405,25 +1497,7 @@ abstract class OAuthIntegration extends Integration {
     }
 
     /**
-     * Returns the setting names required to start a connection, without environment suffixes.
-     * Integrations can override this to add or remove required settings.
-     *
-     * @return array<string>
-     */
-    protected function requiredConnectionSettings(): array {
-        $settings = [];
-
-        foreach (['baseUrl' => 'base_url', 'clientId' => 'client_id', 'clientSecret' => 'client_secret'] as $method => $name) {
-            if ($this->resolveConfigurableSettingMethod($method) !== null) {
-                $settings[] = $name;
-            }
-        }
-
-        return $settings;
-    }
-
-    /**
-     * Determines whether the current user can connect using the saved settings and connection scope.
+     * Determines whether an administrator can connect using the saved settings.
      *
      * @return boolean
      */
@@ -1432,60 +1506,39 @@ abstract class OAuthIntegration extends Integration {
             return false;
         }
 
-        $requiredSettings = $this->requiredConnectionSettings();
-        if ($requiredSettings !== []) {
-            foreach ($requiredSettings as $name) {
-                $value = $this->settings($name, true);
-                if (!is_string($value) || trim($value) === '') {
-                    return false;
-                }
+        $environment = $this->getCurrentEnvironment();
+        foreach ($this->settings()->getItems() as $setting) {
+            $name = $setting->getName();
+            if ($this->settingEnvironment($name) !== $environment) {
+                continue;
+            }
+            if (!$setting->getField()?->isRequired()) {
+                continue;
+            }
+            $value = $this->settings()->getItemValue($name, true);
+            if ($value === null || (is_string($value) && trim($value) === '') || (is_array($value) && $value === [])) {
+                return false;
             }
         }
 
-        if ($this->audience === 'current_user') {
-            if ($this->multipleConnectionsPerEnvironment === false) {
-                $existingConnection = collect($this->connections)
-                    ->where('user_id', get_current_user_id())
-                    ->where('status', 'connected')
-                    ->first();
-
-                return $existingConnection === null;
-            }
-        }
-
-        else if ($this->audience === 'all_users') {
-            if ($this->multipleConnectionsPerEnvironment === false) {
-                $activeConnections = collect($this->connections)
-                    ->whereIn('status', ['connected'])
-                    ->count();
-                return $activeConnections === 0;
-            }
-        }
-
-        return true;
+        $connections = $this->loadConnections();
+        return $connections !== null && collect($connections)->where('status', 'connected')->isEmpty();
     }
 
     /**
-     * Returns the current connection (if any) for this integration based on the audience and existing connections.
+     * Returns the current site-wide connection, preferring a connected record.
      *
      * @return array|null
      */
     protected function getConnection(): ?array {
         $this->getCurrentEnvironment(true);
-        $this->initConnections();
-
-        if ($this->audience === 'current_user') {
-            return collect($this->connections)
-                ->where('user_id', get_current_user_id())
-                ->first();
+        $connections = $this->loadConnections();
+        if ($connections === null) {
+            return null;
         }
 
-        else if ($this->audience === 'all_users') {
-            return collect($this->connections)
-                ->first();
-        }
-
-        return null;
+        $connections = collect($connections);
+        return $connections->firstWhere('status', 'connected') ?? $connections->first();
     }
 
     /**
@@ -1535,12 +1588,6 @@ abstract class OAuthIntegration extends Integration {
         $query = ExternalConnection::where('integration_id', $this->getName())
             ->where('environment', $environment);
 
-        if ($this->audience === 'current_user') {
-            $query->where('user_id', get_current_user_id());
-        } elseif ($this->audience !== 'all_users') {
-            throw new \UnexpectedValueException("Unsupported connection audience '{$this->audience}'.");
-        }
-
         return $query->get();
     }
 
@@ -1562,8 +1609,13 @@ abstract class OAuthIntegration extends Integration {
         return $connection !== null && isset($connection['status']) && $connection['status'] === 'connected';
     }
 
-    protected function isReady(?string $capability): bool {
-        if (!parent::isReady($capability) || !$this->hasActiveConnection()) {
+    /**
+     * Checks whether the current OAuth connection has an access token.
+     *
+     * @return bool
+     */
+    final protected function isOAuthReady(): bool {
+        if (!$this->hasActiveConnection()) {
             return false;
         }
 
@@ -1591,12 +1643,5 @@ abstract class OAuthIntegration extends Integration {
         }
 
         $connection->save();
-
-       foreach ($this->connections as $key => $cached) {
-            if ($cached['id'] === $connection->id) {
-                $this->connections[$key] = $connection->toArray();
-                break;
-            }
-       }
     }
 }
