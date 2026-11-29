@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\Facade;
 use InvalidArgumentException;
 use MM\Meros\Contracts\Register;
 use MM\Meros\Contracts\Features\Integrations\Integration as IntegrationContract;
-use MM\Meros\Registers\Data\Integrations;
+use MM\Meros\Registers\Integrations;
+use MM\Meros\Support\Registers as RegistersRegistry;
 use MM\Meros\Tests\Support\ReadinessOAuth;
 use MM\Meros\Tests\Support\ReadinessSettings;
 use MM\Meros\Tests\Support\SwitchTestSettings;
@@ -458,17 +459,19 @@ class IntegrationReadinessTest extends TestCase {
     }
 
     public function testRegistrationResolvesIdentifiersClassesAndFacades(): void {
-        $register = (new ReflectionClass(Integrations::class))->newInstanceWithoutConstructor();
+        $container = new Container();
+        $container->instance('meros.helpers.registers', new RegistersRegistry());
+        Facade::setFacadeApplication($container);
+        Facade::clearResolvedInstances();
+        $register = new Integrations();
+        self::assertSame(\MM\Meros\Facades\Integrations::class, $register->getFacade());
+        self::assertSame($register, $container->make('meros.helpers.registers')->getRegisterFor(IntegrationContract::class));
         (new ReflectionProperty(Register::class, 'features'))->setValue($register, collect([$this->integration]));
         self::assertSame($this->integration, $register->connect('provider_readiness'));
         self::assertSame($this->integration, $register->connect('readiness_o_auth'));
         self::assertSame($this->integration, $register->connect(ReadinessOAuth::class));
-        $container = new Container();
         $container->instance('meros.registers.integrations', $register);
-        Facade::setFacadeApplication($container);
-        Facade::clearResolvedInstances();
         self::assertSame($this->integration, \MM\Meros\Facades\Integrations::connect('provider_readiness'));
-        self::assertSame($this->integration, \MM\Meros\Facades\Data\Integrations::connect('provider_readiness'));
         try {
             $register->connect('missing');
             self::fail('An unregistered identifier must fail.');

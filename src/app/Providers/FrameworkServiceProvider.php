@@ -21,6 +21,7 @@ use MM\Meros\Support\ViteAssets;
 use MM\Meros\Support\FormDynamicValues;
 
 use MM\Meros\Registers\Packages;
+use MM\Meros\Registers\Integrations;
 
 use MM\Meros\Registers\Admin\Pages;
 use MM\Meros\Registers\Admin\Settings;
@@ -44,7 +45,6 @@ use MM\Meros\Registers\Security\Capabilities;
 use MM\Meros\Registers\Data\PostMetaContainers;
 use MM\Meros\Registers\Data\PostMetaDefinitions;
 use MM\Meros\Registers\Data\Tables;
-use MM\Meros\Registers\Data\Integrations;
 
 use MM\Meros\Registers\Assets\AssetGroups;
 use MM\Meros\Registers\Assets\Assets;

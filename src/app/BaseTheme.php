@@ -22,7 +22,7 @@ use MM\Meros\App\Models\Option;
 
 use MM\Meros\App\Components\Fields\Select;
 
-use MM\Meros\Facades\Data\Integrations;
+use MM\Meros\Facades\Integrations;
 
 abstract class BaseTheme extends Provider {
     use IsNonFrameworkProvider, IsNonPackageProvider;

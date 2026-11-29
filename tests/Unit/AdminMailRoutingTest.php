@@ -9,7 +9,7 @@ use MM\Meros\Contracts\Features\Data\DataItem;
 use MM\Meros\Contracts\Features\Integrations\Interfaces\Mailer;
 use MM\Meros\Contracts\Features\Storable;
 use MM\Meros\Facades\Admin\Settings;
-use MM\Meros\Facades\Data\Integrations;
+use MM\Meros\Facades\Integrations;
 use MM\Meros\Foundations\Testing\TestCase;
 use MM\Meros\Foundations\Testing\WordPressState;
 use ReflectionClass;

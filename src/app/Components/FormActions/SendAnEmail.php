@@ -13,7 +13,7 @@ use MM\Meros\Contracts\Features\Integrations\Interfaces\Mailer;
 use MM\Meros\App\Components\Fields\Checkbox;
 use MM\Meros\App\Components\Fields\Select;
 
-use MM\Meros\Facades\Data\Integrations;
+use MM\Meros\Facades\Integrations;
 use MM\Meros\Support\EmailHelpers;
 
 class SendAnEmail extends FlowAction {

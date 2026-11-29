@@ -1,6 +1,6 @@
 <?php 
 
-namespace MM\Meros\Registers\Data;
+namespace MM\Meros\Registers;
 
 use Illuminate\Support\Str;
 use Illuminate\Support\Collection;
@@ -11,7 +11,7 @@ use MM\Meros\Contracts\Features\Integrations\Integration;
 use MM\Meros\Contracts\Registers\Registrar;
 use MM\Meros\Contracts\Registers\Concerns\RegistersFeatures;
 
-use MM\Meros\Facades\Data\Integrations as IntegrationsFacade;
+use MM\Meros\Facades\Integrations as IntegrationsFacade;
 
 use MM\Meros\Contracts\Features\Integrations\Interfaces\Mailer;
 

@@ -3,7 +3,7 @@
 namespace MM\Meros\Contracts\Providers\Concerns;
 
 use MM\Meros\Contracts\Features\Integrations\Integration;
-use MM\Meros\Registers\Data\Integrations;
+use MM\Meros\Registers\Integrations;
 
 trait ProvidesIntegrations {
     use Abstracts;

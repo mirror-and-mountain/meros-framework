@@ -10,6 +10,8 @@ use MM\Meros\Contracts\Features\Registrable;
 use MM\Meros\Contracts\Register;
 use MM\Meros\Contracts\Registers\Concerns\IsRegistrarMaker;
 use MM\Meros\Contracts\Registers\RegistrarMaker;
+use MM\Meros\Facades\Integrations as IntegrationsFacade;
+use MM\Meros\Registers\Integrations;
 use MM\Meros\Testing\FeatureProvider;
 use MM\Meros\Testing\TestCase;
 
@@ -18,6 +20,13 @@ use MM\Meros\Testing\TestCase;
  */
 final class FeatureRegistrationTest extends TestCase
 {
+    public function test_integration_register_uses_top_level_facade(): void
+    {
+        $register = $this->app->make(Integrations::class);
+        $this->assertSame($register, IntegrationsFacade::getFacadeRoot());
+        $this->assertSame(IntegrationsFacade::class, $register->getFacade());
+    }
+
     public function test_registration_and_making_preserve_provider_ownership(): void
     {
         $provider = new FeatureProvider($this->directory);

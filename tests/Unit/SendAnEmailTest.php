@@ -19,7 +19,7 @@ namespace MM\Meros\Tests\Unit {
     use Illuminate\Support\Facades\Facade;
     use MM\Meros\App\Components\FormActions\SendAnEmail;
     use MM\Meros\Contracts\Features\Integrations\Interfaces\Mailer;
-    use MM\Meros\Facades\Data\Integrations;
+    use MM\Meros\Facades\Integrations;
     use MM\Meros\Support\EmailHelpers;
     use PHPUnit\Framework\TestCase;
     use ReflectionClass;
