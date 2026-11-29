@@ -111,9 +111,16 @@ test('default AJAX forms still complete automatically', async () => {
     assert.deepEqual(events, []);
 });
 
-function createRepeater(loader = 'customLoader') {
+/**
+ * Creates a repeater with a configurable modal-loader ancestor.
+ *
+ * @param {string|null} loader The custom loader name, or null for WordPress AJAX.
+ * @param {string} factory The registered Alpine component factory.
+ * @return {{repeater: object, context: object}}
+ */
+function createRepeater(loader = 'customLoader', factory = 'mformsRepeater') {
     const { factories, context } = createForm();
-    const repeater = factories.mformsRepeater();
+    const repeater = factories[factory]();
     Object.assign(repeater, {
         name: 'items',
         originalName: 'original_items',
@@ -175,4 +182,83 @@ test('repeaters without custom loaders retain the WordPress request payload', as
         return { ok: true, json: async () => ({ success: true, data: { html: '<form>WordPress edit form</form>' } }) };
     };
     assert.equal(await repeater.requestEditForm({ title: 'First' }, [{ title: 'First' }]), '<form>WordPress edit form</form>');
+});
+
+test('flow action repeaters initialize safely and resolve custom loaders lazily', async () => {
+    const { factories, context } = createForm();
+    const repeater = factories.mformsFlowActionsRepeater();
+    assert.equal(repeater.container, null);
+    assert.equal(repeater.numRows, 0);
+    let loader = null;
+    Object.assign(repeater, {
+        name: 'action_inputs',
+        originalName: 'action_inputs',
+        formId: 'action-form',
+        container: {
+            dataset: {},
+            closest: () => loader ? { dataset: { repeaterEditFormLoader: loader } } : null,
+            dispatchEvent(event) {
+                assert.equal(event.type, 'mforms::actionLoader');
+                event.detail.respondWith('<form>Action edit form</form>');
+            },
+        },
+    });
+    assert.equal(repeater.editFormLoaderEvent, null);
+    loader = 'actionLoader';
+    assert.equal(repeater.editFormLoaderEvent, 'actionLoader');
+    context.fetch = () => { throw new Error('WordPress AJAX must not be used'); };
+    assert.equal(await repeater.requestEditForm({}, []), '<form>Action edit form</form>');
+});
+
+test('flow action repeaters retain WordPress AJAX loading without a custom loader', async () => {
+    const { repeater, context } = createRepeater(null, 'mformsFlowActionsRepeater');
+    repeater.ajaxurl = '/wp-admin/admin-ajax.php';
+    repeater.ajaxAction = 'meros_open_repeater_edit_form';
+    repeater.ajaxNonce = 'action-nonce';
+    context.fetch = async (url, { body }) => {
+        assert.equal(url, '/wp-admin/admin-ajax.php');
+        assert.equal(body.get('action'), 'meros_open_repeater_edit_form');
+        assert.equal(body.get('nonce'), 'action-nonce');
+        return { ok: true, json: async () => ({ success: true, data: { html: '<form>Action inputs</form>' } }) };
+    };
+    assert.equal(await repeater.requestEditForm({}, []), '<form>Action inputs</form>');
+});
+
+test('flow action repeaters retain base initialization, reset, and listener cleanup', () => {
+    const { factories, context } = createForm();
+    const windowListeners = new Map();
+    const containerListeners = new Map();
+    context.window.addEventListener = (name, handler) => windowListeners.set(name, handler);
+    context.window.removeEventListener = (name, handler) => {
+        assert.equal(windowListeners.get(name), handler);
+        windowListeners.delete(name);
+    };
+    const container = {
+        id: 'action-inputs',
+        dataset: { name: 'action_inputs', originName: 'action_inputs' },
+        classList: { contains: name => name === 'meros-repeater-field' },
+        closest: () => null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        removeAttribute() {},
+        addEventListener(name, handler) { containerListeners.set(name, handler); },
+        removeEventListener(name, handler) {
+            assert.equal(containerListeners.get(name), handler);
+            containerListeners.delete(name);
+        },
+    };
+    const repeater = factories.mformsFlowActionsRepeater();
+    repeater.$el = container;
+    repeater.$nextTick = callback => callback();
+    repeater.init();
+    assert.equal(repeater.container, container);
+    assert.equal(repeater.name, 'action_inputs');
+    assert.equal(windowListeners.size, 1);
+    assert.equal(containerListeners.size, 1);
+    repeater.numRows = 4;
+    repeater.reset();
+    assert.equal(repeater.numRows, 0);
+    repeater.destroy();
+    assert.equal(windowListeners.size, 0);
+    assert.equal(containerListeners.size, 0);
 });

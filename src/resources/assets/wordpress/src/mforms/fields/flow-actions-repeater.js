@@ -3,6 +3,7 @@ import { attachDynamicSuggestions } from '../dynamic-suggestions.js';
 
 const mformsFlowActionsRepeater = () => {
     const repeater = mformsRepeater();
+    const { init: initRepeater, reset: resetRepeater, destroy: destroyRepeater } = repeater;
     const cachedControls = new WeakMap();
 
     const getInputs = control => control.matches('input, select, textarea')
@@ -35,14 +36,17 @@ const mformsFlowActionsRepeater = () => {
         });
     };
 
-    return {
-        ...repeater,
-
+    return Object.assign(repeater, {
         dynamicChoices: [],
         selectorChangeHandler: null,
 
+        /**
+         * Initializes the base repeater and action-input controls.
+         *
+         * @return {void}
+         */
         init() {
-            repeater.init.call(this);
+            initRepeater.call(this);
 
             if (!this.container) {
                 return;
@@ -73,13 +77,23 @@ const mformsFlowActionsRepeater = () => {
             });
         },
 
+        /**
+         * Restores initial rows and their dynamic-control state.
+         *
+         * @return {void}
+         */
         reset() {
-            repeater.reset.call(this);
+            resetRepeater.call(this);
             this.initializeDynamicControls();
         },
 
+        /**
+         * Removes base repeater and action-selector listeners.
+         *
+         * @return {void}
+         */
         destroy() {
-            repeater.destroy.call(this);
+            destroyRepeater.call(this);
             this.container?.removeEventListener('change', this.selectorChangeHandler);
         },
 
@@ -191,7 +205,7 @@ const mformsFlowActionsRepeater = () => {
                 }
             });
         }
-    }
+    });
 };
 
 export default mformsFlowActionsRepeater;

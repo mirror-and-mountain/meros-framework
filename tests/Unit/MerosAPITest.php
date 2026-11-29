@@ -278,22 +278,38 @@ final class MerosAPITest extends TestCase {
         $host->meta(function (PostMetaContainer $container): void {
             $container->name('form_host_settings');
             $container->add('string', fn (PostMeta $item) => $item->name('submit_button_text'));
+            $container->add('string', fn (PostMeta $item) => $item->name('success_message')->default('Default success'));
+            $container->add('string', fn (PostMeta $item) => $item->name('hidden_setting')->showInMerosRest(false));
         });
         $host->meta(function (PostMetaContainer $container): void {
             $container->name('form_actions');
             $container->add('array', fn (PostMeta $item) => $item->name('form_actions'));
         });
         $this->allowWrites('api-form-host');
-        $payload = '{"post_title":"API Form","form_settings":{"submit_button_text":"Send"},"form_actions":[{"action":"send-email","action_label":"Notify"}],"form_structure":{"rows":[{"fields":[{"type":"text","name":"message","label":"Message"}]}]}}';
+        $payload = '{"post_title":"API Form","form_settings":{"submit_button_text":"Send","success_message":"Initial success"},"form_actions":[{"action":"send-email","action_label":"Notify"}],"form_structure":{"rows":[{"fields":[{"type":"text","name":"message","label":"Message"}]}]}}';
         $response = $this->request('/meros-api/posts/api-form-host', 'test-key', 'POST', $payload);
         self::assertSame(201, $response->getStatusCode(), $response->getContent());
         $body = json_decode($response->getContent(), true, 512, JSON_THROW_ON_ERROR);
         self::assertSame('Send', $body['form_settings']['submit_button_text']);
+        self::assertSame('Initial success', $body['form_settings']['success_message']);
         self::assertSame('message', $body['form_structure']['rows'][0]['fields'][0]['name']);
         self::assertSame('Notify', $body['form_actions'][0]['action_label']);
+        $storedSettings = \MM\Meros\Support\get_post_meta($body['ID'], '_meros_form_host_settings', true);
+        $storedSettings['hidden_setting'] = 'Preserved hidden value';
+        Model::getConnectionResolver()->connection()->table('postmeta')
+            ->where('post_id', $body['ID'])->where('meta_key', '_meros_form_host_settings')
+            ->update(['meta_value' => serialize($storedSettings)]);
+        $replaced = $this->request('/meros-api/posts/' . $body['ID'], 'test-key', 'POST', '{"form_settings":{"submit_button_text":"Send again"}}');
+        self::assertSame(200, $replaced->getStatusCode(), $replaced->getContent());
+        $replacement = json_decode($replaced->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame('Send again', $replacement['form_settings']['submit_button_text']);
+        self::assertSame('Default success', $replacement['form_settings']['success_message']);
+        self::assertArrayNotHasKey('hidden_setting', $replacement['form_settings']);
+        self::assertSame('Preserved hidden value', \MM\Meros\Support\get_post_meta($body['ID'], '_meros_form_host_settings', true)['hidden_setting']);
         $roundTrip = json_encode(['form_structure' => $body['form_structure']], JSON_THROW_ON_ERROR);
         $updated = $this->request('/meros-api/posts/' . $body['ID'], 'test-key', 'POST', $roundTrip);
         self::assertSame(200, $updated->getStatusCode(), $updated->getContent());
+        self::assertSame($replacement['form_settings'], json_decode($updated->getContent(), true, 512, JSON_THROW_ON_ERROR)['form_settings']);
         $invalid = '{"form_structure":{"rows":[{"fields":[{"type":"unknown","name":"bad"}]}]}}';
         self::assertSame(422, $this->request('/meros-api/posts/' . $body['ID'], 'test-key', 'POST', $invalid)->getStatusCode());
         $schema = $host->getSchema();

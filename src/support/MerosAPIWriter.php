@@ -147,7 +147,7 @@ final class MerosAPIWriter {
                     }
                     $key = $container->getName(true);
                     $containers[$key] ??= $container->value($postId, true);
-                    unset($containers[$key][$name]);
+                    $containers[$key][$name] = $container->getItemDefault($name);
                 }
             }
             foreach ($metadata as $name => $definition) {
