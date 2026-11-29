@@ -2,6 +2,9 @@
 
 namespace MM\Meros\App\Components\Fields;
 
+use Illuminate\Support\Collection;
+use MM\Meros\Contracts\Features\Integrations\ResolvesLookupOptions;
+use MM\Meros\Facades\Integrations;
 use MM\Meros\Facades\Support\Ajax;
 
 class Lookup extends Select {
@@ -11,6 +14,13 @@ class Lookup extends Select {
      * @var string
      */
     protected string $model = '';
+
+    /**
+     * The registered integration used instead of a model.
+     *
+     * @var string
+     */
+    protected string $integration = '';
 
     /**
      * The object for the lookup to query.
@@ -89,6 +99,14 @@ class Lookup extends Select {
 
     final protected function whenConfigured(): void {
         parent::whenConfigured();
+        $defaultValue = $this->getDefaultValue();
+        if ((array_key_exists('defaultValue', $this->passedProps) || array_key_exists('default', $this->passedProps))
+            && !array_key_exists('allowsMultiple', $this->passedProps)
+            && !is_bool($this->passedProps['multiple'] ?? null)
+            && !(is_string($defaultValue) && str_starts_with($defaultValue, '{{') && str_ends_with($defaultValue, '}}'))
+        ) {
+            $this->whenDefaultSet();
+        }
         $this->searchable();
         $this->initAjaxLookup();
     }
@@ -131,10 +149,19 @@ class Lookup extends Select {
             return [];
         }
 
-        $options = $this->lookupQuery()
+        $query = $this->lookupQuery()
             ->where($this->labelledBy, 'LIKE', '%' . $search . '%')
-            ->limit($this->limit)
-            ->get([$this->labelledBy, $key]);
+            ->limit($this->limit);
+        $options = $this->integration !== ''
+            ? $query->get()
+            : $query->get([$this->labelledBy, $key]);
+
+        if ($options === null) {
+            throw new \RuntimeException('Lookup query failed to retrieve options.');
+        }
+        if (!$options instanceof Collection) {
+            throw new \UnexpectedValueException('Lookup queries must return a collection of options.');
+        }
 
         return $options->mapWithKeys(function ($option) use ($key): array {
             $value = is_array($option) ? ($option[$key] ?? null) : ($option->{$key} ?? null);
@@ -151,7 +178,12 @@ class Lookup extends Select {
     }
 
     protected function lookupQuery() {
-        if ($this->object !== '') {
+        if ($this->integration !== '') {
+            if ($this->object === '') {
+                throw new \LogicException('An integration lookup requires an object.');
+            }
+            $query = $this->lookupIntegration()->records($this->object);
+        } elseif ($this->object !== '') {
             $query = $this->model::{$this->object}();
         } else {
             $query = $this->model::query();
@@ -186,7 +218,12 @@ class Lookup extends Select {
         foreach ($defaultValues as $value) {
             $option = null;
 
-            if ($this->object !== '' && !empty($value)) {
+            if ($this->integration !== '' && !empty($value)) {
+                if ($this->object === '') {
+                    throw new \LogicException('An integration lookup requires an object.');
+                }
+                $option = $this->lookupIntegration()->find($this->object, (string) $value);
+            } elseif ($this->object !== '' && !empty($value)) {
                 $option = $this->model::find($this->object, $value);
             } else if (!empty($value)) {
                 $option = $this->model::find($value);
@@ -211,6 +248,31 @@ class Lookup extends Select {
      */
     final public function model(string $model): void {
         $this->model = $model;
+        $this->integration = '';
+    }
+
+    /**
+     * Selects a registered integration as the lookup source.
+     *
+     * @param string $integration
+     * @return void
+     */
+    final public function integration(string $integration): void {
+        $this->integration = $integration;
+        $this->model = '';
+    }
+
+    /**
+     * Resolves the configured integration and checks its lookup capability.
+     *
+     * @return ResolvesLookupOptions
+     */
+    private function lookupIntegration(): ResolvesLookupOptions {
+        $integration = Integrations::connect($this->integration);
+        if (!$integration instanceof ResolvesLookupOptions) {
+            throw new \UnexpectedValueException("Integration '{$this->integration}' does not resolve lookup options.");
+        }
+        return $integration;
     }
 
     /**
