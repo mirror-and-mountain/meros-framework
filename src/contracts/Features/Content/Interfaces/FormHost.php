@@ -40,5 +40,14 @@ interface FormHost {
     public function findField(Post $post, string $name, string $originalName, ?string $fieldClass = null): ?Field;
     public function getStoredFields(int $postId, array $config = []): ?array;
     public function metaBox(string $id, string $title, Closure $callback, string $context = 'advanced', string $priority = 'default'): void;
-    public function inspect(?int $id = null, bool $refresh = false): array;
+
+    /**
+     * Inspects the form host and its metadata.
+     *
+     * @param int|null $id The post ID.
+     * @param bool $refresh Whether to refresh cached metadata.
+     * @param bool $excludeSensitive Whether to exclude metadata hidden from the Meros API.
+     * @return array
+     */
+    public function inspect(?int $id = null, bool $refresh = false, bool $excludeSensitive = false): array;
 }

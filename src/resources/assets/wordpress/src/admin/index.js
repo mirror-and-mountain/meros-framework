@@ -12,7 +12,7 @@ import {
 } from './integrations.js';
 
 import {mformsBuilder} from '../mforms/builder.js';
-import { __meros_mail_reset_log } from './mail.js';
+import { __meros_reset_log } from './logs.js';
 
 import '../mforms/admin.js';
 import './style.scss';
@@ -44,7 +44,12 @@ document.addEventListener('DOMContentLoaded', () => {
     // Setup listener for mail reset log button
     const mailResetLogButton = document.getElementById('meros-mail-logs-reset');
     if (mailResetLogButton) {
-        mailResetLogButton.addEventListener('click', __meros_mail_reset_log);
+        mailResetLogButton.addEventListener('click', __meros_reset_log);
+    }
+
+    const apiResetLogButton = document.getElementById('meros-api-logs-reset');
+    if (apiResetLogButton) {
+        apiResetLogButton.addEventListener('click', __meros_reset_log);
     }
 
     // Setup listener for OAuth connect button

@@ -10,6 +10,27 @@ use MM\Meros\Contracts\Features\Data\DataItem;
 use MM\Meros\Contracts\Features\Components\Field;
 
 class PostMeta extends DataItem {
+    protected bool $showInMerosRest = true;
+
+    /**
+     * Sets whether this post meta is included in Meros API responses.
+     *
+     * @param bool $show Whether to expose the value.
+     * @return static
+     */
+    final public function showInMerosRest(bool $show): static {
+        $this->showInMerosRest = $show;
+        return $this;
+    }
+
+    /**
+     * Checks whether this post meta is included in Meros API responses.
+     *
+     * @return bool
+     */
+    final public function isShownInMerosRest(): bool {
+        return $this->showInMerosRest;
+    }
 
     // =========================================================================
     // Initialisation

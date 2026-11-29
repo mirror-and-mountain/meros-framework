@@ -1,10 +1,17 @@
-export function __meros_mail_reset_log(event) {
+/**
+ * Resets the log selected by the button and reloads after a successful reset.
+ *
+ * @param {MouseEvent} event The reset button click.
+ * @return {void}
+ */
+export function __meros_reset_log(event) {
     event.preventDefault();
 
-    const button = event.target;
+    const button = event.currentTarget;
     if (!button || !button.dataset.nonce) return;
 
-    const action = 'meros-reset-mail-logs';
+    const action = button.dataset.logAction || 'meros-reset-mail-logs';
+    const name = button.dataset.logName || 'mail';
     const nonce  = button.dataset.nonce;
 
     const data = new FormData();
@@ -21,12 +28,12 @@ export function __meros_mail_reset_log(event) {
             location.reload();
         } else if (data.data && data.data.message) {
             const message = data.data.message;
-            console.error('Could not reset mail log: ', message);
+            console.error(`Could not reset ${name} log: `, message);
         } else {
-            console.error('Could not reset mail log.');
+            console.error(`Could not reset ${name} log.`);
         }
     })
     .catch((error) => {
-        console.error('Could not reset mail log: ', error);
+        console.error(`Could not reset ${name} log: `, error);
     });
 }

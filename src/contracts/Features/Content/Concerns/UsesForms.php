@@ -33,6 +33,7 @@ use MM\Meros\Support\FormHostSettingsControls;
 use MM\Meros\Support\FormTemplateSettingsControls;
 
 use MM\Meros\Facades\Content\PostTypes;
+use MM\Meros\Facades\Data\PostMetaDefinitions;
 use MM\Meros\Facades\Support\Context;
 use MM\Meros\Facades\Support\FormDynamicValues;
 
@@ -1173,29 +1174,87 @@ trait UsesForms {
     // =========================================================================
 
     /**
-     * Overrides PostType's inspect method to include form metadata.
+     * Includes form metadata under normalized keys, honoring API visibility.
      *
      * @param integer|null $postId
      * @param boolean      $refresh
+     * @param boolean      $excludeSensitive Exclude metadata hidden from the Meros API.
      *
      * @return array
      */
-    public function inspect(?int $postId = null, bool $refresh = false): array {
-        $data = parent::inspect($postId, $refresh);
+    public function inspect(?int $postId = null, bool $refresh = false, bool $excludeSensitive = false): array {
+        $data = parent::inspect($postId, $refresh, $excludeSensitive);
 
-        if (array_key_exists(self::FORM_STRUCTURE_META_KEY, $data) && is_string($data[self::FORM_STRUCTURE_META_KEY])) {
-            $data[self::FORM_STRUCTURE_META_KEY] = unserialize($data[self::FORM_STRUCTURE_META_KEY]);
-        }
-
-        if (array_key_exists(self::FORM_ACTIONS_META_KEY, $data)) {
-            $data[self::FORM_ACTIONS_META_KEY] = $this->__parseFormActions($data[self::FORM_ACTIONS_META_KEY]);
-        }
-
-        if (array_key_exists('_meros_form_actions', $data)) {
-            $data[self::FORM_ACTIONS_META_KEY] = $this->__parseFormActions($data['_meros_form_actions']);
+        $settingsName = $this->__getFormSettingsMetaKey();
+        foreach (['form_structure', 'form_actions', 'form_settings'] as $name) {
+            $containerName = $name === 'form_settings' ? $settingsName : $name;
+            $keys = array_values(array_unique([
+                '_meros_' . $containerName,
+                '__meros_' . $containerName,
+                '_meros_' . $name,
+                '__meros_' . $name,
+                $containerName,
+                $name,
+            ]));
+            $value = $this->__inspectFormMeta($containerName, $keys, $data, $postId, $refresh, $excludeSensitive);
+            foreach ($keys as $key) {
+                unset($data[$key]);
+            }
+            if ($value !== null) {
+                $data[$name] = $name === 'form_actions' ? $this->__parseFormActions($value) : $value;
+            }
         }
 
         return $data;
+    }
+
+    /**
+     * Reads known form metadata, including storage aliases outside meta containers.
+     *
+     * @param string $containerName The associated container name.
+     * @param array<string> $keys Storage aliases in precedence order.
+     * @param array $data Previously inspected post data.
+     * @param int|null $postId The post ID, or null for defaults.
+     * @param bool $refresh Whether to refresh cached container values.
+     * @param bool $excludeSensitive Whether to filter declared sensitive fields.
+     * @return array|null
+     */
+    private function __inspectFormMeta(string $containerName, array $keys, array $data, ?int $postId, bool $refresh, bool $excludeSensitive): ?array {
+        $container = $this->getContainer($containerName);
+        $value = null;
+        foreach ($keys as $key) {
+            if ($postId !== null && metadata_exists('post', $postId, $key)) {
+                $value = get_post_meta($postId, $key, true);
+                break;
+            }
+            if (array_key_exists($key, $data)) {
+                $value = $data[$key];
+                break;
+            }
+        }
+        if ($value === null && $container instanceof PostMetaContainer) {
+            $value = $postId === null ? $container->getDefault() : $container->value($postId, $refresh);
+        }
+        if ($value === null) {
+            return null;
+        }
+        if (is_string($value)) {
+            $value = unserialize($value, ['allowed_classes' => false]);
+        }
+        if (!is_array($value)) {
+            throw new \UnexpectedValueException("Invalid stored form metadata: {$containerName}.");
+        }
+        if ($containerName === 'form_actions' && !array_key_exists('form_actions', $value)) {
+            $value = ['form_actions' => $value];
+        }
+        if ($excludeSensitive && $container instanceof PostMetaContainer) {
+            $names = [];
+            foreach (PostMetaDefinitions::checkout($container->getProvider())->forMerosRest($container) as $item) {
+                $names[$item->getName()] = true;
+            }
+            $value = array_intersect_key($value, $names);
+        }
+        return $value;
     }
 
     /**
@@ -1218,8 +1277,8 @@ trait UsesForms {
     public function getFormStructure(?int $postId = null, bool $refresh = false): array {
         if ($postId !== null) {
             $data = $this->inspect($postId, $refresh);
-            if (array_key_exists(self::FORM_STRUCTURE_META_KEY, $data)) {
-                return $data[self::FORM_STRUCTURE_META_KEY];
+            if (array_key_exists('form_structure', $data)) {
+                return $data['form_structure'];
             }
         }
 
@@ -1242,8 +1301,8 @@ trait UsesForms {
 
         if ($template['post'] instanceof FormTemplate) {
             $data = $this->inspect($template['post']->ID, $refresh);
-            if (array_key_exists(self::FORM_STRUCTURE_META_KEY, $data)) {
-                return $data[self::FORM_STRUCTURE_META_KEY];
+            if (array_key_exists('form_structure', $data)) {
+                return $data['form_structure'];
             }
         }
 

@@ -260,7 +260,12 @@ class FrameworkServiceProvider extends MerosServiceProvider {
         $this->registerLivewireComponents($framework, 'meros');
         $this->initHooks();
         $this->registerViews($framework, 'meros');
-        $this->registerRoutes($framework);
+
+        // Register routes after the framework has booted.
+        // Allows the theme and packages to register additional meros api routes.
+        add_action('meros_framework_booted', function () use ($framework) {
+            $this->registerRoutes($framework);
+        });
 
         $framework->configure();
         $framework->whenConfigured();
@@ -316,6 +321,15 @@ class FrameworkServiceProvider extends MerosServiceProvider {
                 'driver' => 'single',
                 'name'   => 'meros-mail',
                 'path'   => $this->app->storagePath('logs/meros-mail.log'),
+                'level'  => 'debug',
+            ]);
+        }
+
+        if (!$config->has('logging.channels.meros-api')) {
+            $config->set('logging.channels.meros-api', [
+                'driver' => 'single',
+                'name'   => 'meros-api',
+                'path'   => $this->app->storagePath('logs/meros-api.log'),
                 'level'  => 'debug',
             ]);
         }

@@ -20,6 +20,45 @@ generate a replacement. Keys are encrypted with the application's `APP_KEY`
 before storage, and existing plaintext keys are encrypted on the next admin
 request. Keep `APP_KEY` stable and backed up to retain access to encrypted keys.
 
+## Meros API
+
+Send the key as `Authorization: Bearer <key>`. A key needs the
+`read_<post-type>` scope to read that type:
+
+- `GET /meros-api/posts/<post-type>` returns a JSON object with `data` and
+  `pagination` (`page`, `per_page`, `total`, `total_pages`). `page` defaults to
+  1 and `per_page` to 25; `per_page` must be between 1 and 100.
+- `GET /meros-api/posts/<id>` returns one inspected post as a JSON object.
+  Numeric path segments are interpreted as IDs.
+
+Requests handled by the API middleware are logged to the `meros-api` channel
+(`storage/logs/meros-api.log` by default), including successes, authentication
+failures, and errors. Entries include the HTTP method, path, response status,
+and duration, but never bearer keys, headers, query strings, or request/response bodies.
+The theme settings **API Logs** subpage lets administrators view and reset this log.
+
+Only published, non-password-protected posts are returned. The API removes
+`post_password` and omits undeclared raw post metadata. Declared post-meta
+definitions are **visible by default**; explicitly hide sensitive definitions:
+
+```php
+$container->add('string', function (\MM\Meros\Contracts\Features\Data\PostMeta $meta) {
+    $meta->name('private_note');
+    $meta->showInMerosRest(false);
+});
+```
+
+Audit existing definitions before issuing read scopes, including nested values.
+`$postType->inspect($id, refresh: true, excludeSensitive: true)` applies the
+same metadata filtering; the default `inspect()` behavior is unchanged.
+Overrides of `inspect()` must accept and honor the new optional argument.
+
+Post types using `UsesForms` also expose stored `form_structure`, `form_actions`,
+and `form_settings`. Inspection normalizes single- and double-underscore
+`meros` storage prefixes, including host/template settings containers, and
+removes the storage aliases. Declared sensitive action/settings fields remain
+excluded from API responses.
+
 ## Forms on custom routes
 
 Views rendered by non-WordPress routes can include the framework's built form

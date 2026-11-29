@@ -29,6 +29,7 @@ use MM\Meros\Contracts\Features\Concerns\InstantiatesItems;
 use MM\Meros\Contracts\Features\Concerns\MakesItems;
 
 use MM\Meros\Facades\Data\PostMetaContainers;
+use MM\Meros\Facades\Data\PostMetaDefinitions;
 
 // Here - setup post type options/settings containers.
 
@@ -530,10 +531,11 @@ class PostType extends Feature implements Makeable, Registrable {
      *
      * @param integer|null $postId
      * @param boolean      $refresh
+     * @param boolean      $excludeSensitive Include only metadata exposed to the Meros API.
      *
      * @return array
      */
-    public function inspect(?int $postId = null, bool $refresh = false): array {
+    public function inspect(?int $postId = null, bool $refresh = false, bool $excludeSensitive = false): array {
         $data = [];
         $post = null;
         $taxonomyHandles = array_values(array_unique(array_merge(
@@ -559,17 +561,26 @@ class PostType extends Feature implements Makeable, Registrable {
                 continue;
             }
 
-            $data = array_merge(
-                $data, 
-                $postId !== null 
-                    ? $container->value($postId, $refresh) 
-                    : $container->getDefault()
-            );
+            $values = $postId !== null
+                ? $container->value($postId, $refresh)
+                : $container->getDefault();
+
+            if ($excludeSensitive) {
+                $visibleNames = [];
+                foreach (PostMetaDefinitions::checkout($container->getProvider())->forMerosRest($container) as $item) {
+                    if ($item->getName() !== 'post_password') {
+                        $visibleNames[$item->getName()] = true;
+                    }
+                }
+                $values = array_intersect_key($values, $visibleNames);
+            }
+
+            $data = array_merge($data, $values);
 
             $metaContainerNames[] = $container->getName(true);
         }
 
-        if ($postId !== null) {
+        if ($postId !== null && !$excludeSensitive) {
             $otherMeta = PostMetaModel::where('post_id', $postId)
                 ->whereNotIn('meta_key', $metaContainerNames)
                 ->get();
@@ -599,6 +610,10 @@ class PostType extends Feature implements Makeable, Registrable {
 
                 $data['taxonomies'][$taxonomy->taxonomy][] = $term->toArray();
             }
+        }
+
+        if ($excludeSensitive) {
+            unset($data['post_password']);
         }
 
         return $data;
