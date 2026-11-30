@@ -54,29 +54,31 @@ class ThemeServiceProvider extends MerosServiceProvider {
      * @return void
      */
     final public function boot(): void {
-        // Run the beforeBoot method
-        $this->beforeBoot();
+        $this->trackResources($this->instance, function (): void {
+            // Run the beforeBoot method
+            $this->beforeBoot();
 
-        // Initialise the theme
-        $theme = $this->instance;
+            // Initialise the theme
+            $theme = $this->instance;
         
-        // Register Livewire components
-        $this->registerLivewireComponents($theme, 'theme');
+            // Register Livewire components
+            $this->registerLivewireComponents($theme, 'theme');
         
-        // Load views from the theme's views directory
-        $this->registerViews($theme, 'theme');
+            // Load views from the theme's views directory
+            $this->registerViews($theme, 'theme');
 
-        // Load routes from the theme's routes directory
-        $this->registerRoutes($theme);
+            // Load routes from the theme's routes directory
+            $this->registerRoutes($theme);
 
-        // Call the theme's configure method
-        $theme->configure();
+            // Call the theme's configure method
+            $theme->configure();
 
-        // Call the theme's whenConfigured method
-        $theme->whenConfigured();
+            // Call the theme's whenConfigured method
+            $theme->whenConfigured();
 
-        // Run the afterBoot method
-        $this->afterBoot();
+            // Run the afterBoot method
+            $this->afterBoot();
+        });
     }
 
     /**

@@ -51,7 +51,7 @@ final class FeatureChecks
         'settings', 'settingsContainers', 'settingsSections', 'settingsFields',
         'postTypes', 'taxonomies', 'postMeta', 'postMetaContainers',
         'assets', 'assetGroups', 'blocks', 'adminPages', 'roles', 'capabilities',
-        'tables', 'integrations',
+        'tables', 'integrations', 'routes', 'livewire', 'views',
     ];
 
     /**
@@ -72,6 +72,9 @@ final class FeatureChecks
         };
         if ($scope !== '' && !$owner instanceof FeatureProvider) {
             throw new InvalidArgumentException("Unknown provider '{$scope}'; use theme, framework or a registered package handle.");
+        }
+        if (in_array($type, ['routes', 'livewire', 'views'], true)) {
+            return ResourceChecks::discover($type, $owner);
         }
         $registers = match ($type) {
             'settings', 'settingsFields', 'settingsContainers' => [SettingsContainers::class],
@@ -145,6 +148,8 @@ final class FeatureChecks
             $matches = array_filter($features, fn (FeatureDefinition $feature): bool =>
                 (($feature instanceof Setting || $feature instanceof PostMeta) && $name === $feature->getContainer()->getName() . '.' . $feature->getName())
                 || ($feature instanceof Integration && $name === \Illuminate\Support\Str::snake(class_basename($feature)))
+                || ($feature instanceof ResourceDefinition && str_contains($feature->getIdentifier(), '::')
+                    && $name === explode('::', $feature->getIdentifier(), 2)[1])
             );
         }
         if ($matches === []) {
@@ -542,6 +547,9 @@ final class FeatureChecks
             'capabilities' => self::assertCapability($feature),
             'tables' => self::assertTable($feature),
             'integrations' => self::assertIntegration($feature),
+            'routes' => ResourceChecks::assertRoute($feature),
+            'livewire' => ResourceChecks::assertLivewire($feature),
+            'views' => ResourceChecks::assertView($feature),
             default => throw new InvalidArgumentException("Unknown feature category '{$type}'."),
         };
     }

@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\File;
 
 use MM\Meros\Contracts\Providers\FeatureProvider;
+use MM\Meros\Support\ProviderResources;
 
 abstract class MerosServiceProvider extends ServiceProvider {
     /**
@@ -19,11 +20,11 @@ abstract class MerosServiceProvider extends ServiceProvider {
      * @return void
      */
    final protected function registerViews(FeatureProvider $provider, string $handle = ''): void {
-      $viewsPath = $provider->getPreference('views_path');
-      $this->loadViewsFrom($viewsPath, !empty($handle) ? $handle : $provider->getHandle());
-
-      // Register the item's components directory for anonymous components
-      Blade::anonymousComponentPath($viewsPath . '/components');
+      $this->trackResources($provider, function () use ($provider, $handle): void {
+         $viewsPath = $provider->getPreference('views_path');
+         $this->loadViewsFrom($viewsPath, !empty($handle) ? $handle : $provider->getHandle());
+         Blade::anonymousComponentPath($viewsPath . '/components');
+      });
    }
 
    /**
@@ -40,7 +41,7 @@ abstract class MerosServiceProvider extends ServiceProvider {
          $routeFiles = File::files($routesPath);
          foreach ($routeFiles as $file) {
             if ($file->getExtension() === 'php') {
-               $this->loadRoutesFrom($file->getPathname());
+               $this->trackResources($provider, fn () => $this->loadRoutesFrom($file->getPathname()));
             }
          }
       }
@@ -64,11 +65,24 @@ abstract class MerosServiceProvider extends ServiceProvider {
         string $path = '',
         string $viewsPath = ''
     ): void {
-      Livewire::addNamespace(
-         namespace: !empty($handle) ? $handle : $provider->getHandle(),
-         classNamespace: !empty($namespace) ? $namespace : $provider->getPreference('livewire_namespace'),
-         classPath: !empty($path) ? $path : $provider->getPreference('livewire_path'),
-         classViewPath: !empty($viewsPath) ? $viewsPath : $provider->getPreference('livewire_views_path')
-      );
+      $this->trackResources($provider, function () use ($provider, $handle, $namespace, $path, $viewsPath): void {
+         Livewire::addNamespace(
+            namespace: !empty($handle) ? $handle : $provider->getHandle(),
+            classNamespace: !empty($namespace) ? $namespace : $provider->getPreference('livewire_namespace'),
+            classPath: !empty($path) ? $path : $provider->getPreference('livewire_path'),
+            classViewPath: !empty($viewsPath) ? $viewsPath : $provider->getPreference('livewire_views_path')
+         );
+      });
+   }
+
+   /**
+    * Track native resource declarations made by this provider's registration code.
+    *
+    * @param FeatureProvider $provider Resource owner.
+    * @param callable $callback Registration callback.
+    * @return mixed
+    */
+   final protected function trackResources(FeatureProvider $provider, callable $callback): mixed {
+      return $this->app->make(ProviderResources::class)->capture($provider, $callback);
    }
 }

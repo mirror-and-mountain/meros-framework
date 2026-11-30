@@ -23,13 +23,16 @@ wp meros:test postTypes --all --provider=framework
 
 Reusable checks also cover settings containers/UI, post meta items/containers,
 taxonomies, assets/groups, static/dynamic blocks, admin pages, roles/capabilities,
-tables and integrations. Every category accepts a name or `--all`, plus provider
+tables, integrations, routes, Livewire components and views. Every category accepts a name or `--all`, plus provider
 scoping, for example:
 
 ```sh
 wp meros:test postMeta --all --provider=framework
 wp meros:test assets --all --provider=theme
 wp meros:test blocks --all --provider=meros_blocks
+wp meros:test routes --all --provider=framework
+wp meros:test livewire meros::form-builder --provider=framework
+wp meros:test views meros::forms.builder --provider=framework
 ```
 
 Disabled block/asset-group defaults are preserved and reported as skipped, not
@@ -38,6 +41,12 @@ project code in a separate WordPress test environment and require a dedicated
 test database. They complement, rather than replace, MFA, forms and API regression
 tests. See the [testing workflow](https://github.com/mirror-and-mountain/meros-docs/blob/main/framework/testing/README.md)
 for setup, provider scopes and CI/release gates.
+
+Resource ownership is tracked during provider registration, not guessed from
+names. Route checks use a JSON request context and never dispatch endpoints.
+Livewire checks resolve class and single/multi-file components without
+constructing, mounting or rendering them; view checks resolve and compile/lint
+templates without application data. Keep authored tests for runtime behavior.
 
 ## Theme API keys
 

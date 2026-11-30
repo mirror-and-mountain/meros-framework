@@ -80,6 +80,75 @@ final class FeatureTestCommands extends TestCommand
     }
 
     /**
+     * Check provider-owned route registration without dispatching requests.
+     *
+     * ## OPTIONS
+     *
+     * [<name>]
+     * : Route name, or the reported method/URI identifier for an unnamed route.
+     *
+     * [--all]
+     * : Check every route declared by providers in scope.
+     *
+     * [--provider=<handle>]
+     * : Scope to theme, framework, or a registered package handle.
+     *
+     * @param string[] $args Positional arguments.
+     * @param array<string, mixed> $assoc Named arguments.
+     * @return void
+     */
+    public function routes(array $args, array $assoc): void
+    {
+        $this->check('routes', $args, $assoc);
+    }
+
+    /**
+     * Check Livewire class resolution without constructing or mounting components.
+     *
+     * ## OPTIONS
+     *
+     * [<name>]
+     * : Namespaced component name or explicit alias.
+     *
+     * [--all]
+     * : Check every registered class component in scope.
+     *
+     * [--provider=<handle>]
+     * : Scope to theme, framework, or a registered package handle.
+     *
+     * @param string[] $args Positional arguments.
+     * @param array<string, mixed> $assoc Named arguments.
+     * @return void
+     */
+    public function livewire(array $args, array $assoc): void
+    {
+        $this->check('livewire', $args, $assoc);
+    }
+
+    /**
+     * Check native view resolution and compiled PHP syntax without rendering.
+     *
+     * ## OPTIONS
+     *
+     * [<name>]
+     * : Namespaced view name, or an unambiguous short view name.
+     *
+     * [--all]
+     * : Check every view in registered provider namespaces.
+     *
+     * [--provider=<handle>]
+     * : Scope to theme, framework, or a registered package handle.
+     *
+     * @param string[] $args Positional arguments.
+     * @param array<string, mixed> $assoc Named arguments.
+     * @return void
+     */
+    public function views(array $args, array $assoc): void
+    {
+        $this->check('views', $args, $assoc);
+    }
+
+    /**
      * Check native settings container registration.
      *
      * ## OPTIONS

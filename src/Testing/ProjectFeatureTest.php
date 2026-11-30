@@ -175,6 +175,9 @@ final class FeatureCheckServices extends ServiceProvider
      */
     public function register(): void
     {
+        if (getenv('MEROS_TEST_FEATURE_TYPE') === 'routes') {
+            $this->app->make('request')->headers->set('Accept', 'application/json');
+        }
         $this->app['config']->set([
             'cache.default' => 'array',
             'session.driver' => 'array',

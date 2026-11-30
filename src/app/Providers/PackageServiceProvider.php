@@ -189,26 +189,28 @@ abstract class PackageServiceProvider extends MerosServiceProvider {
      */
     final public function boot(): void {
         if ($this->enabled) {
-            // Run the beforeBoot method
-            $this->beforeBoot();
+            $this->trackResources($this->instance, function (): void {
+                // Run the beforeBoot method
+                $this->beforeBoot();
 
-            // Initialise the package
-            $package = $this->instance;
+                // Initialise the package
+                $package = $this->instance;
 
-            // Register Livewire components
-            $this->registerLivewireComponents($package);
+                // Register Livewire components
+                $this->registerLivewireComponents($package);
             
-            // Load views from the packages's views directory
-            $this->registerViews($package);
+                // Load views from the packages's views directory
+                $this->registerViews($package);
 
-            // Load routes from the package's routes directory
-            $this->registerRoutes($package);
+                // Load routes from the package's routes directory
+                $this->registerRoutes($package);
 
-            // Call the package's configure method.
-            $package->configure();
+                // Call the package's configure method.
+                $package->configure();
 
-            // Run the afterBoot method
-            $this->afterBoot();
+                // Run the afterBoot method
+                $this->afterBoot();
+            });
         }
     }
 

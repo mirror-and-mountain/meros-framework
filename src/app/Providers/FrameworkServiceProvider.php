@@ -67,7 +67,8 @@ class FrameworkServiceProvider extends MerosServiceProvider {
         Ajax::class,
         Context::class,
         Registers::class,
-        FormDynamicValues::class
+        FormDynamicValues::class,
+        \MM\Meros\Support\ProviderResources::class,
     ];
 
     /**
@@ -257,9 +258,11 @@ class FrameworkServiceProvider extends MerosServiceProvider {
         $framework = $this->app->make(Framework::class)->get();
 
         // Initialise the framework
-        $this->registerLivewireComponents($framework, 'meros');
-        $this->initHooks();
-        $this->registerViews($framework, 'meros');
+        $this->trackResources($framework, function () use ($framework): void {
+            $this->registerLivewireComponents($framework, 'meros');
+            $this->initHooks();
+            $this->registerViews($framework, 'meros');
+        });
 
         // Register routes after the framework has booted.
         // Allows the theme and packages to register additional meros api routes.
@@ -267,8 +270,10 @@ class FrameworkServiceProvider extends MerosServiceProvider {
             $this->registerRoutes($framework);
         });
 
-        $framework->configure();
-        $framework->whenConfigured();
+        $this->trackResources($framework, function () use ($framework): void {
+            $framework->configure();
+            $framework->whenConfigured();
+        });
         do_action('meros_framework_configured', $framework);
 
         // Register packages
