@@ -173,7 +173,7 @@ class Form extends PostType implements FormHost {
      * @return void
      */
     private function ensureFormHostForm(): void {
-        $form = FormModel::firstWhere('post_type', $this->getHandle())
+        $form = FormModel::where('post_type', $this->getHandle())
             ->where('post_name', 'f')
             ->first();
 
