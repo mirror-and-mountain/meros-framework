@@ -90,7 +90,7 @@ class ComposerScripts {
             'admin_password'    => 'password',
             'admin_email'       => 'admin@example.com',
             'db_name'           => 'wordpress',
-            'db_host'           => 'db',
+            'db_host'           => 'wordpress-db',
             'db_user'           => 'dbuser',
             'db_password'       => 'dbpassword',
             'db_root_password'  => 'rootpassword',
