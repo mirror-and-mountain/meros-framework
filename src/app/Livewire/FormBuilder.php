@@ -191,10 +191,13 @@ class FormBuilder extends Component {
 
     public function render() {
         $fieldDataTypes = [];
+        $fieldRowPositions = [];
         foreach (Fields::getRegisteredFeatures() as $registration) {
             $class = $registration['class'] ?? null;
             $alias = $registration['alias'] ?? null;
-            if (!is_string($class) || !class_exists($class) || !$class::useInFormBuilder() || !is_string($alias)) continue;
+            if (!is_string($class) || !class_exists($class) || !is_string($alias)) continue;
+            $fieldRowPositions[$alias] = $class::getRowPositions();
+            if (!$class::useInFormBuilder()) continue;
             $field = Fields::checkout($this->componentTemplate->getProvider())->makeFrom($alias);
             $fieldDataTypes[$alias] = $field->getDataType();
         }
@@ -202,6 +205,7 @@ class FormBuilder extends Component {
             'conditionSources' => FormConditionSources::choices(),
             'dynamicValues' => FormDynamicValues::choices(),
             'fieldDataTypes' => $fieldDataTypes,
+            'fieldRowPositions' => $fieldRowPositions,
         ]);
     }
 

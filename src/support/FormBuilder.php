@@ -1108,13 +1108,13 @@ class FormBuilder {
             $rows = $this->removeInvalidConditionRules($rows, $availableFields, $removedConditions);
         }
 
-        $form = Forms::checkout($this->postType->getProvider())->get($post->ID);
+        $form = $useStoredRows ? Forms::checkout($this->postType->getProvider())->get($post->ID) : null;
 
         if ($form instanceof FormComponent) {
             return $form;
         }
 
-        $form = Forms::checkout($this->postType->getProvider())->make(function (FormComponent $form) use ($post, $rows, $availableFields, $hideSubmitButton) {
+        $configure = function (FormComponent $form) use ($post, $rows, $availableFields, $hideSubmitButton) {
             $form->name(Str::snake($post->post_title));
             $form->id($post->ID);
             $form->title($post->post_title);
@@ -1192,9 +1192,11 @@ class FormBuilder {
                     $row->group($rowGroup);
                 }
             }
-        });
+        };
 
-        return $form;
+        return $useStoredRows
+            ? Forms::checkout($this->postType->getProvider())->make($configure)
+            : FormComponent::__make($this->postType->getProvider(), $configure);
     }
 
     /**

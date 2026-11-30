@@ -419,7 +419,7 @@ final class FieldRow implements Serializable {
             $occupiedSpaces += $field::getRowPositions();
         }
 
-        return $occupiedSpaces + $positions < $this->fieldCapacity;
+        return $occupiedSpaces + $positions <= $this->fieldCapacity;
     }
 
     /**

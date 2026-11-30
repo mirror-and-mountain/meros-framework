@@ -7,7 +7,10 @@ use Livewire\Livewire;
 use MM\Meros\App\Components\Fields\Hidden;
 use MM\Meros\App\Components\Fields\Repeater;
 use MM\Meros\App\Components\Fields\Text;
+use MM\Meros\App\Components\Fields\TextArea;
+use MM\Meros\App\Livewire\FormBuilder as LivewireFormBuilder;
 use MM\Meros\App\Livewire\Concerns\InteractsWithForms;
+use MM\Meros\Contracts\Features\Components\FieldGroup;
 use MM\Meros\Contracts\Features\Components\Form;
 use MM\Meros\Facades\Components\Fields;
 use MM\Meros\Facades\Components\Forms;
@@ -104,6 +107,69 @@ final class RepeaterEditFormTest extends TestCase {
         self::assertArrayNotHasKey('html', $effects);
         self::assertSame(1, RepeaterLoaderFixture::$renders);
     }
+
+    /**
+     * Checks that automatic form rows allow exactly three occupied positions.
+     *
+     * @return void
+     */
+    public function test_automatic_rows_use_field_widths_and_allow_exact_capacity(): void {
+        Fields::checkout($this->provider)->register(TextArea::class, 'textarea');
+        Fields::checkout($this->provider)->register(TwoPositionField::class, 'two-position');
+        $form = Forms::checkout($this->provider)->make(function (Form $form): void {
+            $form->field('text', ['name' => 'one']);
+            $form->field('two-position', ['name' => 'two']);
+            $form->field('textarea', ['name' => 'wide']);
+            $form->field('text', ['name' => 'after']);
+        });
+
+        $rows = $form->getRows();
+        self::assertCount(3, $rows);
+        self::assertSame(['one', 'two'], array_map(fn ($field) => $field->getName(), $rows[0]->getFields()));
+        self::assertSame(['wide'], array_map(fn ($field) => $field->getName(), $rows[1]->getFields()));
+        self::assertSame(['after'], array_map(fn ($field) => $field->getName(), $rows[2]->getFields()));
+    }
+
+    /**
+     * Checks that groups use the same row capacity as forms.
+     *
+     * @return void
+     */
+    public function test_automatic_group_rows_allow_three_fields(): void {
+        $form = Forms::checkout($this->provider)->make(function (Form $form): void {
+            $form->section(function (FieldGroup $group): void {
+                foreach (['one', 'two', 'three', 'four'] as $name) {
+                    $group->field('text', ['name' => $name]);
+                }
+            });
+        });
+
+        $rows = $form->getRows()[0]->getGroup()->getRows();
+        self::assertCount(2, $rows);
+        self::assertCount(3, $rows[0]->getFields());
+        self::assertCount(1, $rows[1]->getFields());
+    }
+
+    /**
+     * Checks that the builder exposes widths from registered field classes.
+     *
+     * @return void
+     */
+    public function test_builder_exposes_registered_field_widths(): void {
+        Fields::checkout($this->provider)->register(TwoPositionField::class, 'two-position');
+        $template = Fields::checkout($this->provider)->makeFrom('repeater');
+        $builder = new LivewireFormBuilder();
+        $builder->mount([], $template, $template);
+
+        $widths = $builder->render()->getData()['fieldRowPositions'];
+        self::assertSame(1, $widths['text']);
+        self::assertSame(2, $widths['two-position']);
+        self::assertSame(3, $widths['repeater']);
+    }
+}
+
+final class TwoPositionField extends Text {
+    protected static int $occupiesRowPositions = 2;
 }
 
 final class RepeaterLoaderFixture extends Component {

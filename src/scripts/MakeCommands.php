@@ -33,14 +33,18 @@ final class MakeCommands {
         if (isset($assoc_args['all']) && $args !== []) {
             \WP_CLI::error('Specify a post type or --all, not both.');
         }
+
         $types = isset($assoc_args['all']) ? PostTypes::all()->all() : [PostTypes::get($args[0] ?? '', null, false)];
+
         foreach ($types as $type) {
             if (!($type instanceof PostType) || !$type->isShownInMerosRest()) {
                 if (isset($assoc_args['all'])) {
                     continue;
                 }
+
                 \WP_CLI::error('Post type not found or excluded from the Meros API.');
             }
+
             try {
                 \WP_CLI::success(app(MerosAPISchemas::class)->publish($type));
             } catch (\Throwable $exception) {

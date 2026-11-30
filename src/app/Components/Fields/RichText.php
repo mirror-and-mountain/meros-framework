@@ -6,6 +6,7 @@ use MM\Meros\Contracts\Features\Components\Field;
 use MM\Meros\Contracts\Features\Components\FieldGroup;
 
 class RichText extends Field {
+    protected static int $occupiesRowPositions = 3;
     protected function configure(): void {
         $this->type('richtext');
         $this->dataType('string');

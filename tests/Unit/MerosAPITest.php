@@ -25,12 +25,14 @@ use MM\Meros\App\Middleware\AuthenticateMerosAPI;
 use MM\Meros\Support\MerosAPISchemas;
 use MM\Meros\Facades\Components\Fields;
 use MM\Meros\App\Components\Fields\Text;
+use MM\Meros\App\Components\Fields\TextArea;
 use MM\Meros\App\Components\Fields\Repeater;
 use Illuminate\Routing\RouteCollection;
 use MM\Meros\Contracts\Features\Automation\FlowAction;
 use MM\Meros\Contracts\Features\Automation\FlowActionResponse;
 use MM\Meros\Facades\Automation\FlowActions;
 use MM\Meros\Support\FormActionsRunner;
+use MM\Meros\Support\MerosAPITemplateStructure;
 
 final class MerosAPITest extends TestCase {
     public static array $meta = [];
@@ -48,20 +50,25 @@ final class MerosAPITest extends TestCase {
         parent::setUp();
         $this->app['config']->set('app.debug', true);
         $this->originalResolver = Model::getConnectionResolver();
+
         $capsule = new Capsule();
         $capsule->addConnection(['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => 'wp_']);
         $capsule->bootEloquent();
+
         $db = $capsule->getConnection();
         $db->statement('CREATE TABLE wp_posts (ID INTEGER PRIMARY KEY, post_type TEXT, post_status TEXT, post_password TEXT, post_title TEXT)');
+
         foreach (['post_content', 'post_excerpt', 'post_name'] as $column) {
             $db->statement("ALTER TABLE wp_posts ADD COLUMN {$column} TEXT DEFAULT ''");
         }
+
         $db->statement('ALTER TABLE wp_posts ADD COLUMN post_parent INTEGER DEFAULT 0');
         $db->statement('ALTER TABLE wp_posts ADD COLUMN menu_order INTEGER DEFAULT 0');
         $db->statement('CREATE TABLE wp_postmeta (meta_id INTEGER PRIMARY KEY, post_id INTEGER, meta_key TEXT, meta_value TEXT)');
         $db->statement('CREATE TABLE wp_terms (term_id INTEGER PRIMARY KEY, name TEXT, slug TEXT, term_group INTEGER)');
         $db->statement('CREATE TABLE wp_term_taxonomy (term_taxonomy_id INTEGER PRIMARY KEY, term_id INTEGER, taxonomy TEXT, description TEXT, parent INTEGER, count INTEGER)');
         $db->statement('CREATE TABLE wp_term_relationships (object_id INTEGER, term_taxonomy_id INTEGER, term_order INTEGER)');
+
         $GLOBALS['wpdb'] = new class {
             public string $prefix = 'wp_';
             public string $collate = 'utf8mb4_unicode_ci';
@@ -74,14 +81,17 @@ final class MerosAPITest extends TestCase {
              */
             public function query(string $sql): int {
                 $db = Model::getConnectionResolver()->connection();
+
                 match ($sql) {
                     'START TRANSACTION' => $db->beginTransaction(),
                     'COMMIT' => $db->commit(),
                     'ROLLBACK' => $db->rollBack(),
                 };
+
                 return 1;
             }
         };
+
         APIWriteState::$failMeta = false;
         $db->table('posts')->insert([
             ['ID' => 1, 'post_type' => 'book', 'post_status' => 'publish', 'post_password' => '', 'post_title' => 'One'],
@@ -90,9 +100,11 @@ final class MerosAPITest extends TestCase {
             ['ID' => 4, 'post_type' => 'book', 'post_status' => 'publish', 'post_password' => 'locked', 'post_title' => 'Locked'],
             ['ID' => 5, 'post_type' => 'page', 'post_status' => 'publish', 'post_password' => '', 'post_title' => 'Page'],
         ]);
+
         $db->table('postmeta')->insert([
             'post_id' => 1, 'meta_key' => '_undeclared_secret', 'meta_value' => 'private',
         ]);
+
         self::$meta = [
             1 => ['visible' => 'first', 'hidden' => 'secret-one'],
             2 => ['visible' => 'second', 'hidden' => 'secret-two'],
@@ -101,17 +113,20 @@ final class MerosAPITest extends TestCase {
         $this->provider = new FeatureProvider($this->directory);
         $this->book = PostTypes::checkout($this->provider)->make(['handle' => 'book']);
         PostTypes::checkout($this->provider)->make(['handle' => 'page']);
+
         $this->container = $this->book->meta(function (PostMetaContainer $container): void {
             $container->name('book_data');
             $container->add('string', fn (PostMeta $item) => $item->name('visible'));
             $container->add('string', fn (PostMeta $item) => $item->name('hidden')->showInMerosRest(false));
         });
+
         WordPressState::$options['meros_theme_settings'] = [
             'meros_api_keys' => ['reader' => Crypt::encryptString('test-key')],
             'meros_api_keys_configuration' => [
                 ['meros_api_key_label' => 'reader', 'meros_api_key_scopes' => ['read_book']],
             ],
         ];
+
         Route::getRoutes()->refreshNameLookups();
         $apiRequest = Request::create('/meros-api/posts/book', 'GET');
         $apiRequest->headers->set('Accept', 'application/json');
@@ -130,6 +145,7 @@ final class MerosAPITest extends TestCase {
         } else {
             Model::setConnectionResolver($this->originalResolver);
         }
+
         parent::tearDown();
     }
 
@@ -319,6 +335,307 @@ final class MerosAPITest extends TestCase {
         $schema = $host->getSchema();
         self::assertArrayHasKey('field-text', $schema['$defs']);
         self::assertArrayHasKey('field-repeater', $schema['$defs']);
+    }
+
+    /**
+     * Direct fields use the component's automatic row layout on forms and groups.
+     *
+     * @return void
+     */
+    public function test_form_writes_build_automatic_rows_for_direct_fields(): void {
+        Fields::checkout($this->provider)->register(Text::class, 'text');
+        Fields::checkout($this->provider)->register(TextArea::class, 'textarea');
+        Fields::checkout($this->provider)->register(APITwoPositionField::class, 'api-two-position');
+
+        $host = PostTypes::checkout($this->provider)->makeFrom(APIFormHost::class);
+        $this->allowWrites($host->getHandle());
+
+        $fields = [
+            ['type' => 'text', 'name' => 'one', 'label' => 'First'],
+            ['type' => 'api-two-position', 'name' => 'two'],
+            ['type' => 'textarea', 'name' => 'wide'],
+            ['type' => 'text', 'name' => 'last'],
+        ];
+
+        $payload = ['post_title' => 'Smart rows', 'form_structure' => ['fields' => $fields]];
+        $response = $this->request('/meros-api/posts/' . $host->getHandle(), 'test-key', 'POST', json_encode($payload, JSON_THROW_ON_ERROR));
+        self::assertSame(201, $response->getStatusCode(), $response->getContent());
+
+        $body = json_decode($response->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $rows = $body['form_structure']['rows'];
+
+        self::assertSame([['one', 'two'], ['wide'], ['last']], array_map(fn ($row) => array_column($row['fields'], 'name'), $rows));
+        self::assertSame('First', $rows[0]['fields'][0]['label']);
+
+        $payload = ['form_structure' => ['rows' => [['childGroup' => ['name' => 'details', 'title' => 'Details', 'fields' => $fields]]]]];
+        $response = $this->request('/meros-api/posts/' . $body['ID'], 'test-key', 'POST', json_encode($payload, JSON_THROW_ON_ERROR));
+        self::assertSame(200, $response->getStatusCode(), $response->getContent());
+
+        $rows = json_decode($response->getContent(), true, 512, JSON_THROW_ON_ERROR)['form_structure']['rows'][0]['childGroup']['rows'];
+        self::assertSame([['one', 'two'], ['wide'], ['last']], array_map(fn ($row) => array_column($row['fields'], 'name'), $rows));
+        self::assertSame('First', $rows[0]['fields'][0]['label']);
+
+        foreach ([
+            ['form_structure' => ['rows' => [], 'fields' => []]],
+            ['form_structure' => ['rows' => [['childGroup' => ['name' => 'details', 'rows' => [], 'fields' => []]]]]],
+            ['form_structure' => ['fields' => [['type' => 'unknown', 'name' => 'invalid']]]],
+            ['form_structure' => []],
+        ] as $invalid) {
+            $response = $this->request('/meros-api/posts/' . $body['ID'], 'test-key', 'POST', json_encode($invalid, JSON_THROW_ON_ERROR));
+            self::assertSame(422, $response->getStatusCode(), $response->getContent());
+        }
+
+        $empty = $this->request('/meros-api/posts/' . $body['ID'], 'test-key', 'POST', '{"form_structure":{"fields":[]}}');
+        self::assertSame(200, $empty->getStatusCode(), $empty->getContent());
+
+        $emptyRows = json_decode($empty->getContent(), true, 512, JSON_THROW_ON_ERROR)['form_structure']['rows'];
+        self::assertSame([], array_merge(...array_column($emptyRows, 'fields')));
+    }
+
+    /**
+     * Direct template patches account for fields already occupying a row.
+     *
+     * @return void
+     */
+    public function test_smart_template_additions_respect_existing_row_capacity(): void {
+        Fields::checkout($this->provider)->register(Text::class, 'text');
+        Fields::checkout($this->provider)->register(APITwoPositionField::class, 'api-two-position');
+
+        $host = PostTypes::checkout($this->provider)->makeFrom(APIMultipleTemplateHost::class);
+        $this->allowWrites($host->getHandle());
+
+        $payload = ['form_template' => 'restricted', 'post_title' => 'Smart template', 'form_structure' => ['fields' => [
+            ['type' => 'text', 'name' => 'template_field'],
+            ['type' => 'text', 'name' => 'second'],
+        ]]];
+
+        $created = $this->request('/meros-api/posts/' . $host->getHandle(), 'test-key', 'POST', json_encode($payload, JSON_THROW_ON_ERROR));
+        self::assertSame(201, $created->getStatusCode(), $created->getContent());
+        $id = json_decode($created->getContent(), true, 512, JSON_THROW_ON_ERROR)['ID'];
+
+        $payload = ['form_structure' => ['fields' => [
+            ['type' => 'text', 'name' => 'template_field'],
+            ['type' => 'api-two-position', 'name' => 'wide'],
+        ]]];
+
+        $updated = $this->request('/meros-api/posts/' . $id, 'test-key', 'POST', json_encode($payload, JSON_THROW_ON_ERROR));
+        self::assertSame(200, $updated->getStatusCode(), $updated->getContent());
+
+        $rows = json_decode($updated->getContent(), true, 512, JSON_THROW_ON_ERROR)['form_structure']['rows'];
+        self::assertSame([['template_field', 'second'], ['wide']], array_map(fn ($row) => array_column($row['fields'], 'name'), $rows));
+    }
+
+    /**
+     * Creates from a selected template and enforces its component and setting locks.
+     *
+     * @return void
+     */
+    public function test_template_selection_merges_additions_and_enforces_locks(): void {
+        Fields::checkout($this->provider)->register(Text::class, 'text');
+        Fields::checkout($this->provider)->register(APITwoPositionField::class, 'api-two-position');
+
+        $host = PostTypes::checkout($this->provider)->makeFrom(APIMultipleTemplateHost::class);
+
+        $host->meta(function (PostMetaContainer $container): void {
+            $container->name('form_host_settings');
+            $container->add('string', fn (PostMeta $item) => $item->name('submit_button_text'));
+            $container->add('string', fn (PostMeta $item) => $item->name('form_template'));
+            $container->add('integer', fn (PostMeta $item) => $item->name('form_template_id'));
+        });
+
+        $host->meta(function (PostMetaContainer $container): void {
+            $container->name('form_actions');
+            $container->add('array', fn (PostMeta $item) => $item->name('form_actions'));
+        });
+
+        $this->allowWrites($host->getHandle());
+        self::assertArrayHasKey('form_template', $host->getSchema()['properties']);
+
+        $request = [
+            'post_title' => 'Custom title',
+            'form_template' => 'restricted',
+            'form_structure' => ['fields' => [['type' => 'text', 'name' => 'additional', 'label' => 'Additional']]],
+        ];
+
+        $response = $this->request('/meros-api/posts/' . $host->getHandle(), 'test-key', 'POST', json_encode($request, JSON_THROW_ON_ERROR));
+        self::assertSame(201, $response->getStatusCode(), $response->getContent());
+
+        $body = json_decode($response->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $postId = $body['ID'];
+        self::assertSame('restricted', $host->getSelectedFormTemplateKey($postId));
+        self::assertSame(['template_field', 'additional'], array_column(array_merge(...array_column($body['form_structure']['rows'], 'fields')), 'name'));
+        self::assertSame('Original label', $body['form_structure']['rows'][0]['fields'][0]['label']);
+        self::assertSame('inherited', $body['form_actions'][0]['action']);
+
+        $replaceLocked = ['form_structure' => ['fields' => [['type' => 'text', 'name' => 'template_field', 'label' => 'Changed']]]];
+        self::assertSame(422, $this->request('/meros-api/posts/' . $postId, 'test-key', 'POST', json_encode($replaceLocked, JSON_THROW_ON_ERROR))->getStatusCode());
+        self::assertSame(422, $this->request('/meros-api/posts/' . $postId, 'test-key', 'POST', '{"form_actions":[]}')->getStatusCode());
+        self::assertSame(422, $this->request('/meros-api/posts/' . $postId, 'test-key', 'POST', '{"form_settings":{"submit_button_text":"Override"}}')->getStatusCode());
+        self::assertSame(422, $this->request('/meros-api/posts/' . $postId, 'test-key', 'POST', '{"form_template":"restricted"}')->getStatusCode());
+        self::assertSame(422, $this->request('/meros-api/posts/' . $postId, 'test-key', 'POST', '{"form_settings":{"form_template":"no-additions"}}')->getStatusCode());
+        self::assertSame(422, $this->request('/meros-api/posts/' . $postId, 'test-key', 'POST', '{"form_settings":{"form_template_id":42}}')->getStatusCode());
+
+        $addition = ['form_structure' => ['rows' => [['fields' => [['type' => 'text', 'name' => 'later', 'label' => 'Later']]]]]];
+        $updated = $this->request('/meros-api/posts/' . $postId, 'test-key', 'POST', json_encode($addition, JSON_THROW_ON_ERROR));
+        self::assertSame(200, $updated->getStatusCode(), $updated->getContent());
+        $fields = array_merge(...array_column(json_decode($updated->getContent(), true, 512, JSON_THROW_ON_ERROR)['form_structure']['rows'], 'fields'));
+        self::assertSame(['template_field', 'additional', 'later'], array_column($fields, 'name'));
+        self::assertSame('Original label', $fields[0]['label']);
+
+        $group = ['form_structure' => ['rows' => [['childGroup' => ['name' => 'details', 'fields' => [
+            ['type' => 'text', 'name' => 'one'],
+            ['type' => 'text', 'name' => 'two'],
+            ['type' => 'text', 'name' => 'three'],
+            ['type' => 'text', 'name' => 'four'],
+        ]]]]]];
+        $updated = $this->request('/meros-api/posts/' . $postId, 'test-key', 'POST', json_encode($group, JSON_THROW_ON_ERROR));
+        self::assertSame(200, $updated->getStatusCode(), $updated->getContent());
+        $rows = json_decode($updated->getContent(), true, 512, JSON_THROW_ON_ERROR)['form_structure']['rows'];
+        $groupRows = end($rows)['childGroup']['rows'];
+        self::assertSame([['one', 'two', 'three'], ['four']], array_map(fn ($row) => array_column($row['fields'], 'name'), $groupRows));
+        $group['form_structure']['rows'][0]['childGroup']['fields'] = [
+            ['type' => 'text', 'name' => 'one'],
+            ['type' => 'api-two-position', 'name' => 'wide'],
+        ];
+        $updated = $this->request('/meros-api/posts/' . $postId, 'test-key', 'POST', json_encode($group, JSON_THROW_ON_ERROR));
+        self::assertSame(200, $updated->getStatusCode(), $updated->getContent());
+        $rows = json_decode($updated->getContent(), true, 512, JSON_THROW_ON_ERROR)['form_structure']['rows'];
+        $groupRows = end($rows)['childGroup']['rows'];
+        self::assertSame([['one', 'two', 'three'], ['four'], ['wide']], array_map(fn ($row) => array_column($row['fields'], 'name'), $groupRows));
+
+        $count = \MM\Meros\App\Models\Post::count();
+        $request['form_template'] = 'missing';
+        self::assertSame(422, $this->request('/meros-api/posts/' . $host->getHandle(), 'test-key', 'POST', json_encode($request, JSON_THROW_ON_ERROR))->getStatusCode());
+        $request['form_template'] = 'no-additions';
+        self::assertSame(422, $this->request('/meros-api/posts/' . $host->getHandle(), 'test-key', 'POST', json_encode($request, JSON_THROW_ON_ERROR))->getStatusCode());
+        $request = ['form_template' => 'no-additions', 'post_title' => 'Forbidden title'];
+        self::assertSame(422, $this->request('/meros-api/posts/' . $host->getHandle(), 'test-key', 'POST', json_encode($request, JSON_THROW_ON_ERROR))->getStatusCode());
+        self::assertSame($count, \MM\Meros\App\Models\Post::count());
+        $response = $this->request('/meros-api/posts/' . $host->getHandle(), 'test-key', 'POST', '{"form_template":"no-additions"}');
+        self::assertSame(201, $response->getStatusCode(), $response->getContent());
+        $body = json_decode($response->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame($host->getFormTemplateTitle($body['ID']), $body['post_title']);
+        self::assertSame(422, $this->request('/meros-api/posts/' . $body['ID'], 'test-key', 'POST', '{"post_title":"Forbidden title"}')->getStatusCode());
+        $edit = ['form_structure' => ['rows' => [['fields' => [['type' => 'text', 'name' => 'template_field', 'label' => 'Permitted edit']]]]]];
+        $edited = $this->request('/meros-api/posts/' . $body['ID'], 'test-key', 'POST', json_encode($edit, JSON_THROW_ON_ERROR));
+        self::assertSame(200, $edited->getStatusCode(), $edited->getContent());
+        self::assertSame('Permitted edit', json_decode($edited->getContent(), true, 512, JSON_THROW_ON_ERROR)['form_structure']['rows'][0]['fields'][0]['label']);
+    }
+
+    /**
+     * Single declared templates are applied and inherited actions are copied automatically.
+     *
+     * @return void
+     */
+    public function test_single_template_is_applied_without_a_selector(): void {
+        Fields::checkout($this->provider)->register(Text::class, 'text');
+        $host = PostTypes::checkout($this->provider)->makeFrom(APIPayloadTemplateHost::class);
+        $host->meta(function (PostMetaContainer $container): void {
+            $container->name('form_actions');
+            $container->add('array', fn (PostMeta $item) => $item->name('form_actions'));
+        });
+        $this->allowWrites($host->getHandle());
+        $response = $this->request('/meros-api/posts/' . $host->getHandle(), 'test-key', 'POST', '{"post_title":"Automatic template"}');
+        self::assertSame(201, $response->getStatusCode(), $response->getContent());
+        $body = json_decode($response->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame('inherited', $host->getSelectedFormTemplateKey($body['ID']));
+        self::assertSame('Template message', $body['form_actions'][0]['message_value']);
+        self::assertArrayHasKey('form_structure', $body);
+    }
+
+    /**
+     * Nested group merges preserve positions and honor global and per-component locks.
+     *
+     * @return void
+     */
+    public function test_template_structure_merges_nested_components_without_bypassing_locks(): void {
+        $rows = [['childGroup' => [
+            'name' => 'details', 'title' => 'Details', '__properties_locked_by_template' => true,
+            'rows' => [['fields' => [
+                ['name' => 'locked', 'type' => 'text', 'label' => 'Keep', '__properties_locked_by_template' => true],
+                ['name' => 'editable', 'type' => 'text', 'label' => 'Before'],
+            ]]],
+        ]]];
+        $patch = [['childGroup' => [
+            'name' => 'details',
+            'rows' => [['fields' => [
+                ['name' => 'editable', 'type' => 'text', 'label' => 'After'],
+                ['name' => 'new', 'type' => 'text', 'label' => 'New'],
+            ]]],
+        ]]];
+        $merged = (new MerosAPITemplateStructure($rows, $rows, ['allow_add_components' => true]))->merge($rows, $patch);
+        $fields = $merged[0]['childGroup']['rows'][0]['fields'];
+        self::assertSame(['locked', 'editable', 'new'], array_column($fields, 'name'));
+        self::assertSame('After', $fields[1]['label']);
+        self::assertSame('Details', $merged[0]['childGroup']['title']);
+
+        foreach ([
+            [['childGroup' => ['name' => 'details', 'title' => 'Changed', 'rows' => []]]],
+            [['childGroup' => ['name' => 'details', 'rows' => [['fields' => [['name' => 'locked', 'type' => 'text', 'label' => 'Changed']]]]]]],
+            [['childGroup' => ['name' => 'details', 'rows' => [['fields' => [['name' => 'locked', 'type' => 'text', '__properties_locked_by_template' => false]]]]]]],
+            [['fields' => [['name' => 'locked', 'type' => 'text']]]],
+        ] as $invalid) {
+            try {
+                (new MerosAPITemplateStructure($rows, $rows, []))->merge($rows, $invalid);
+                self::fail('A locked or moved component was accepted.');
+            } catch (\Illuminate\Validation\ValidationException $exception) {
+                self::assertArrayHasKey('form_structure', $exception->errors());
+            }
+
+        }
+        try {
+            (new MerosAPITemplateStructure($rows, $rows, ['allow_add_components' => false]))->merge($rows, $patch);
+            self::fail('An addition was accepted when additions are disabled.');
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            self::assertArrayHasKey('form_structure', $exception->errors());
+        }
+
+        $nested = [['fields' => [['name' => 'outer', 'type' => 'repeater', 'fields' => [
+            ['name' => 'inner', 'type' => 'repeater', 'fields' => [
+                ['name' => 'locked', 'type' => 'text', 'label' => 'Keep', '__properties_locked_by_template' => true],
+                ['name' => 'editable', 'type' => 'text', 'label' => 'Before'],
+            ]],
+        ]]]]];
+        $nestedPatch = [['fields' => [['name' => 'outer', 'type' => 'repeater', 'fields' => [
+            ['name' => 'inner', 'type' => 'repeater', 'fields' => [
+                ['name' => 'editable', 'type' => 'text', 'label' => 'After'],
+            ]],
+        ]]]]];
+        $merged = (new MerosAPITemplateStructure($nested, $nested, ['allow_add_components' => false]))->merge($nested, $nestedPatch);
+        $columns = $merged[0]['fields'][0]['fields'][0]['fields'];
+        self::assertSame(['locked', 'editable'], array_column($columns, 'name'));
+        self::assertSame('After', $columns[1]['label']);
+
+        $nestedPatch[0]['fields'][0]['fields'][0]['fields'][] = ['name' => 'new', 'type' => 'text'];
+        try {
+            (new MerosAPITemplateStructure($nested, $nested, ['allow_add_components' => false]))->merge($nested, $nestedPatch);
+            self::fail('A nested repeater column was added while additions are disabled.');
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            self::assertArrayHasKey('form_structure', $exception->errors());
+        }
+        $nestedPatch[0]['fields'][0]['fields'][0]['fields'] = [['name' => 'locked', 'type' => 'text', 'label' => 'Changed']];
+        try {
+            (new MerosAPITemplateStructure($nested, $nested, []))->merge($nested, $nestedPatch);
+            self::fail('A locked nested repeater column was changed.');
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            self::assertArrayHasKey('form_structure', $exception->errors());
+        }
+
+        $repeater = [['fields' => [['name' => 'contacts', 'type' => 'repeater', 'fields' => [
+            ['name' => 'email', 'type' => 'text', 'label' => 'Email'],
+        ]]]]];
+        $columnPatch = [['fields' => [['name' => 'contacts', 'type' => 'repeater', 'fields' => [
+            ['name' => 'email', 'type' => 'text', 'label' => 'Updated'],
+            ['name' => 'phone', 'type' => 'text', 'label' => 'Phone'],
+        ]]]]];
+        $merged = (new MerosAPITemplateStructure($repeater, $repeater, []))->merge($repeater, $columnPatch);
+        self::assertSame(['email', 'phone'], array_column($merged[0]['fields'][0]['fields'], 'name'));
+        try {
+            (new MerosAPITemplateStructure($repeater, $repeater, ['allow_add_components' => false]))->merge($repeater, $columnPatch);
+            self::fail('A repeater column was added while additions are disabled.');
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            self::assertArrayHasKey('form_structure', $exception->errors());
+        }
     }
 
     /**
@@ -682,6 +999,20 @@ final class MerosAPITest extends TestCase {
     }
 }
 
+final class APITwoPositionField extends Text {
+    protected static int $occupiesRowPositions = 2;
+
+    /**
+     * Configures a distinct field type for row-width testing.
+     *
+     * @return void
+     */
+    protected function configure(): void {
+        parent::configure();
+        $this->type('api-two-position');
+    }
+}
+
 class APIFormHost extends PostType implements FormHost {
     use UsesForms;
 
@@ -693,6 +1024,30 @@ class APIFormHost extends PostType implements FormHost {
     protected function configure(): void {
         $this->handle('api-form-host');
         $this->hasForm();
+    }
+}
+
+final class APIMultipleTemplateHost extends PostType implements FormHost {
+    use UsesForms;
+
+    /**
+     * Declares two templates with different component permissions.
+     *
+     * @return void
+     */
+    protected function configure(): void {
+        $this->handle('api-multiple-template-host');
+        $template = fn (\MM\Meros\Contracts\Features\Components\Form $form) => $form->field('text', ['name' => 'template_field', 'label' => 'Original label']);
+        $this->hasForm()
+            ->withTemplate('Restricted', $template, [['action' => 'inherited']], [
+                'allow_add_components' => true,
+                'allow_edit_field_properties' => false,
+                'allow_remove_components' => false,
+                'allow_move_components' => false,
+                'allow_actions_overrides' => false,
+                'allow_edit_submit_button_text' => false,
+            ])
+            ->withTemplate('No Additions', $template, [], ['allow_add_components' => false, 'allow_edit_form_title' => false]);
     }
 }
 
@@ -785,6 +1140,37 @@ namespace MM\Meros\Contracts\Features\Content\Concerns {
      * @return string
      */
     function wp_json_encode(mixed $value): string { return json_encode($value, JSON_THROW_ON_ERROR); }
+
+    /**
+     * Writes form selection and action metadata to the isolated database.
+     *
+     * @param int $postId The post ID.
+     * @param string $key The metadata key.
+     * @param mixed $value The metadata value.
+     * @return bool
+     */
+    function update_post_meta(int $postId, string $key, mixed $value): bool {
+        return \MM\Meros\Support\update_post_meta($postId, $key, $value);
+    }
+
+    /**
+     * Removes form metadata from the isolated database.
+     *
+     * @param int $postId The post ID.
+     * @param string $key The metadata key.
+     * @return bool
+     */
+    function delete_post_meta(int $postId, string $key): bool {
+        return \MM\Meros\Support\delete_post_meta($postId, $key);
+    }
+
+    /**
+     * Provides the isolated equivalent of WordPress input slashing.
+     *
+     * @param mixed $value The value to slash.
+     * @return mixed
+     */
+    function wp_slash(mixed $value): mixed { return $value; }
 
     /**
      * Reads form metadata from the isolated test database.

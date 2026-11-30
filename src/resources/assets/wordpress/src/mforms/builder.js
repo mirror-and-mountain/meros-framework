@@ -270,7 +270,7 @@ export const mformsBuilder = () => ({
                 return;
             }
 
-            const visible = this.draggedComponentType === 'field';
+            const visible = this.canDropOnField(zone);
             zone.style.flex = visible ? '0 0 .75rem' : '0 0 0';
             zone.style.width = visible ? '.75rem' : '0';
             zone.style.minWidth = visible ? '.75rem' : '0';
@@ -290,6 +290,21 @@ export const mformsBuilder = () => ({
             .find(field => field.id === fieldId);
     },
 
+    fieldRowPositions(field) {
+        const builder = field.closest('[data-field-row-positions]');
+        if (!builder) throw new Error('The form builder field widths are unavailable.');
+        const widths = JSON.parse(builder.dataset.fieldRowPositions);
+        const control = Array.from(field.querySelectorAll('[name$="[field_type]"]'))
+            .find(input => input.closest('[data-form-field-component]') === field &&
+                !input.closest('.meros-repeater-table-row--template'));
+        const type = control?.value;
+        const width = widths[type] ?? widths[type?.replaceAll('_', '-')];
+        if (!Number.isInteger(width) || width < 1 || width > 3) {
+            throw new Error(`Invalid row width for field type "${type || ''}".`);
+        }
+        return width;
+    },
+
     canDropOnField(zone) {
         const root = zone.closest('.meros-form-builder');
         const source = this.getField(root, this.draggedComponentId);
@@ -301,9 +316,7 @@ export const mformsBuilder = () => ({
             && source.dataset.moveLocked !== '1'
             && target
             && (source.closest('.mforms-row') === target
-                || (!source.hasAttribute('data-repeater-component')
-                    && !targetFields.some(field => field.hasAttribute('data-repeater-component'))
-                    && targetFields.length < 3));
+                || targetFields.reduce((total, field) => total + this.fieldRowPositions(field), this.fieldRowPositions(source)) <= 3);
     },
 
     canDropOnRow(zone) {

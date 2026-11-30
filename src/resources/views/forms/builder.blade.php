@@ -18,6 +18,7 @@
     data-condition-sources="{{ json_encode((object) $conditionSources, JSON_THROW_ON_ERROR) }}"
     data-dynamic-values="{{ json_encode($dynamicValues, JSON_THROW_ON_ERROR) }}"
     data-field-data-types="{{ json_encode((object) $fieldDataTypes, JSON_THROW_ON_ERROR) }}"
+    data-field-row-positions="{{ json_encode((object) $fieldRowPositions, JSON_THROW_ON_ERROR) }}"
 >
     @if($templateOptions !== [])
         @include('meros::forms.builder-template-picker', ['requiresTemplate' => $requiresTemplate, 'templateOptions' => $templateOptions])

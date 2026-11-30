@@ -6,6 +6,7 @@ use MM\Meros\Contracts\Features\Components\Field;
 use MM\Meros\Contracts\Features\Components\FieldGroup;
 
 class TextArea extends Field {
+    protected static int $occupiesRowPositions = 3;
     protected int $rows = 4;
 
     protected function configure(): void {

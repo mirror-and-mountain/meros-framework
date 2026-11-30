@@ -32,6 +32,14 @@ interface FormHost {
     public function getFormTemplateTitle(?int $postId = null): string;
     public function getFormTemplateDescription(?int $postId = null): string;
     public function getFormTemplateSettings(bool $refresh = false, ?int $postId = null): array;
+    /**
+     * Returns the selected template's serialized structure.
+     *
+     * @param bool $refresh Whether to refresh cached metadata.
+     * @param int|null $postId The post using the template.
+     * @return array
+     */
+    public function getFormTemplateStructure(bool $refresh = false, ?int $postId = null): array;
     public function getFormTemplateActions(bool $refresh = false, ?int $postId = null): array;
     public function areFormActionsLocked(?int $postId = null): bool;
     public function getTemplateFields(?int $postId = null): ?array;

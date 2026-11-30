@@ -90,8 +90,47 @@ replaces that value rather than recursively merging it. A supplied `form_setting
 object replaces the exposed settings; omitted settings revert to their defaults.
 Hidden container values
 are preserved. Form structure is reconstructed through the existing form builder
-and saved in its storage serialization format; template action and setting locks
-are enforced. Action configurations use the normalized `form_actions` array,
+and saved in its storage serialization format.
+
+For automatic row layout, provide `fields` instead of `rows` in
+`form_structure`, or inside a row's `childGroup`:
+
+```json
+{
+  "form_structure": {
+    "fields": [
+      { "type": "text", "name": "first_name" },
+      { "type": "text", "name": "last_name" },
+      { "type": "textarea", "name": "message" }
+    ]
+  }
+}
+```
+
+Fields are packed in order using each type's row positions, as in the PHP form
+API. Each form or group must specify either `fields` or `rows`, not both.
+Explicit rows can contain groups whose fields use the shortcut. Responses
+always contain the resulting `rows`.
+
+On creation, a form host can supply `form_template` to select an available
+template. Use the declared template key for a custom post type, or the template
+post's `post_name` (slug) for a generic `form`. The latter must be published and
+not owned by another post type. A custom post type with one declared template
+applies it automatically. Selection is creation-only; `form-template` posts
+cannot select a template. Omit the selector to start from scratch when multiple
+templates are available.
+
+For a templated form, supplied `form_structure` components merge by field and group
+name into the template or existing structure. Omitted components remain in place;
+new components are added only when permitted, and locked component properties
+cannot be changed. Repeater columns merge by name as well. Structure merges do
+not move or remove existing components, even when the template permits those
+operations in the builder. Groups and fields must have unique non-empty names.
+Template title, description, action and individual form-setting locks are also
+enforced. Template-selection fields inside `form_settings` are not writable.
+For forms without a template, supplying `form_structure` still replaces it.
+
+Action configurations use the normalized `form_actions` array,
 not the editor's internal `__form_data` JSON strings. Action execution accepts both
 the normalized configuration and existing editor-stored payloads, including
 actions inherited from a template.

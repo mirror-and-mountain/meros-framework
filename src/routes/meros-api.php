@@ -5,12 +5,15 @@ use MM\Meros\App\Controllers\MerosAPIController;
 use MM\Meros\App\Middleware\AuthenticateMerosAPI;
 
 $request = app('request');
+
 if ($request->isMethod('GET') && $request->prefers(['application/json', 'text/html']) === 'text/html') {
     if (preg_match('#^/meros-api(?:/|$)#', $request->getPathInfo())) {
         $started = hrtime(true);
         add_filter('redirect_canonical', fn () => false);
+
         add_action('wp', function () use ($request, $started): void {
             global $wp_query;
+
             $wp_query->set_404();
             status_header(404);
             nocache_headers();
@@ -21,10 +24,12 @@ if ($request->isMethod('GET') && $request->prefers(['application/json', 'text/ht
                 'duration_ms' => round((hrtime(true) - $started) / 1_000_000, 2),
             ]);
         });
+
         add_action('send_headers', function (): void {
             header('X-Robots-Tag: noindex, nofollow, noarchive');
         });
     }
+
     return;
 }
 
