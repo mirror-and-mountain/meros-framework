@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "b26ec3773bf2c6270774f63544c35fc0",
+    "content-hash": "7f8e01f77a028c26d926a973b5616015",
     "packages": [
         {
             "name": "bacon/bacon-qr-code",
@@ -2894,16 +2894,16 @@
         },
         {
             "name": "mirror-and-mountain/meros-foundations",
-            "version": "v1.1.1",
+            "version": "v1.2.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/mirror-and-mountain/meros-foundations.git",
-                "reference": "4baac3ad01d69c26a6e9d305d71caccce786a9d6"
+                "reference": "cf3d69d3d39465f48a58ac93cca4a2a6453d5c6a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/mirror-and-mountain/meros-foundations/zipball/4baac3ad01d69c26a6e9d305d71caccce786a9d6",
-                "reference": "4baac3ad01d69c26a6e9d305d71caccce786a9d6",
+                "url": "https://api.github.com/repos/mirror-and-mountain/meros-foundations/zipball/cf3d69d3d39465f48a58ac93cca4a2a6453d5c6a",
+                "reference": "cf3d69d3d39465f48a58ac93cca4a2a6453d5c6a",
                 "shasum": ""
             },
             "require": {
@@ -2946,7 +2946,8 @@
                     "src/helpers.php"
                 ],
                 "psr-4": {
-                    "MM\\Meros\\Foundations\\": "src/"
+                    "MM\\Meros\\Foundations\\": "src/",
+                    "MM\\Meros\\Foundations\\Testing\\": "src/testing/"
                 }
             },
             "notification-url": "https://packagist.org/downloads/",
@@ -2956,10 +2957,10 @@
             "description": "A lean Laravel-in-WordPress integration layer for the Meros framework.",
             "support": {
                 "issues": "https://github.com/mirror-and-mountain/meros-foundations/issues",
-                "source": "https://github.com/mirror-and-mountain/meros-foundations/tree/v1.1.1"
+                "source": "https://github.com/mirror-and-mountain/meros-foundations/tree/v1.2.0"
             },
-            "time": "2026-11-29T17:29:05+00:00",
-            "published-time": "2026-11-29T17:30:48+00:00"
+            "time": "2026-11-30T11:24:06+00:00",
+            "published-time": "2026-11-30T15:16:42+00:00"
         },
         {
             "name": "monolog/monolog",
