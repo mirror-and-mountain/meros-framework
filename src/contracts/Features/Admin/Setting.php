@@ -447,6 +447,15 @@ class Setting extends DataItem {
     }
 
     /**
+     * Return the associated native settings-field definition, if configured.
+     *
+     * @return SettingsField|null
+     */
+    final public function getSettingsField(): ?SettingsField {
+        return $this->settingsField;
+    }
+
+    /**
      * Checks if the setting has an associated SettingsSection.
      *
      * @return bool

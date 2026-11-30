@@ -200,6 +200,15 @@ class Block extends Feature implements Registrable, Makeable {
     }
 
     /**
+     * Return the arguments used for code-defined native block registration.
+     *
+     * @return array<string, mixed>
+     */
+    final public function getRegistrationArgs(): array {
+        return $this->getArgs();
+    }
+
+    /**
      * Renders dynamic block content, providing some additional arguments for render_callbacks.
      *
      * @param array          $attributes
@@ -762,6 +771,15 @@ class Block extends Feature implements Registrable, Makeable {
      */
     final public function hasRenderCallback(): bool {
         return is_callable($this->renderCallback);
+    }
+
+    /**
+     * Return the configured block metadata directory, if any.
+     *
+     * @return string
+     */
+    final public function getPath(): string {
+        return $this->path;
     }
 
     // =========================================================================

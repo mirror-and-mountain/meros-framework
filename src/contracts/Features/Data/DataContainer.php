@@ -640,6 +640,15 @@ abstract class DataContainer extends Feature implements Storable {
         return ['schema' => $schema];
     }
 
+    /**
+     * Return whether the container exposes its schema through WordPress REST.
+     *
+     * @return bool
+     */
+    final public function isShownInRest(): bool {
+        return $this->showInRest;
+    }
+
     private function getRepeaterRowSchema(Repeater $repeater): array {
         $properties = [];
         foreach ($repeater->getFields(true) as $field) {

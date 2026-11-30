@@ -26,7 +26,10 @@ class AdminMailRoutingTest extends TestCase {
         parent::setUp();
         $this->logger = $this->createMock(LoggerInterface::class);
         $logManager = $this->getMockBuilder(\stdClass::class)->addMethods(['channel'])->getMock();
-        $logManager->method('channel')->with('meros-mail-logs')->willReturn($this->logger);
+        $logManager->method('channel')->willReturnMap([
+            ['meros-mail-logs', $this->logger],
+            ['meros-mail', $this->logger],
+        ]);
         Log::swap($logManager);
         WordPressState::$options['admin_email'] = 'admin@example.com';
         $this->atts = [

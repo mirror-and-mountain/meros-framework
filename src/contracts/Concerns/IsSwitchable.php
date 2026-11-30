@@ -224,4 +224,14 @@ trait IsSwitchable {
     final public function isSwitchable(bool $switchable = true): void {
         $this->isSwitchable = $switchable;
     }
+
+    /**
+     * Resolve whether the feature is enabled by its switch setting or default.
+     *
+     * @return bool
+     */
+    final public function isEnabled(): bool {
+        return !$this->isSwitchable || ($this->switchSettingContainer !== null
+            && (bool) $this->switchSettingContainer->getItemValue($this->switchSettingName, true));
+    }
 }

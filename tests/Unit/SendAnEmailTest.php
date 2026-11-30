@@ -1,12 +1,6 @@
 <?php
 
 namespace {
-    if (!function_exists('wp_kses_post')) {
-        function wp_kses_post(string $body): string {
-            return $body;
-        }
-    }
-
     if (!function_exists('wp_mail')) {
         function wp_mail(array $to, string $subject, string $body, array $headers): bool {
             $GLOBALS['emailTestCalls'][] = compact('to', 'subject', 'body', 'headers');
@@ -15,13 +9,21 @@ namespace {
     }
 }
 
+namespace MM\Meros\App\Components\FormActions {
+    function wp_kses_post(string $body): string {
+        return $body;
+    }
+}
+
 namespace MM\Meros\Tests\Unit {
+    use Illuminate\Container\Container;
     use Illuminate\Support\Facades\Facade;
     use MM\Meros\App\Components\FormActions\SendAnEmail;
     use MM\Meros\Contracts\Features\Integrations\Interfaces\Mailer;
     use MM\Meros\Facades\Integrations;
     use MM\Meros\Support\EmailHelpers;
     use PHPUnit\Framework\TestCase;
+    use Psr\Log\LoggerInterface;
     use ReflectionClass;
 
     /**
@@ -33,8 +35,23 @@ namespace MM\Meros\Tests\Unit {
     class SendAnEmailTest extends TestCase {
         private SendAnEmail $action;
         private array $input;
+        private ?Container $originalFacadeApplication;
 
+        /**
+         * Installs an isolated logger binding for the email action's log calls.
+         */
         protected function setUp(): void {
+            parent::setUp();
+            $this->originalFacadeApplication = Facade::getFacadeApplication();
+            Facade::clearResolvedInstances();
+            $container = new Container();
+            $logger = $this->createMock(LoggerInterface::class);
+            $container->instance('log', new class($logger) {
+                public function __construct(private LoggerInterface $logger) {}
+                public function channel(string $channel): LoggerInterface { return $this->logger; }
+            });
+            Facade::setFacadeApplication($container);
+
             $this->action = (new ReflectionClass(SendAnEmail::class))->newInstanceWithoutConstructor();
             $GLOBALS['emailTestCalls'] = [];
             $GLOBALS['emailTestResult'] = true;
@@ -50,8 +67,13 @@ namespace MM\Meros\Tests\Unit {
             ];
         }
 
+        /**
+         * Restores the facade container so this logger fixture cannot leak across tests.
+         */
         protected function tearDown(): void {
             Facade::clearResolvedInstances();
+            Facade::setFacadeApplication($this->originalFacadeApplication);
+            parent::tearDown();
         }
 
         public function testWordPressReceivesExtractedRecipientsAndHeaders(): void {

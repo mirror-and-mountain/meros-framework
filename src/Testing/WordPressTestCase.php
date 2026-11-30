@@ -15,7 +15,26 @@ use MM\Meros\Foundations\Testing\WordPressTestCase as FoundationsWordPressTestCa
  */
 abstract class WordPressTestCase extends FoundationsWordPressTestCase
 {
+    /**
+     * Prepare the theme and boot its framework providers.
+     *
+     * @param string[] $providers Additional service providers.
+     * @return Application
+     */
     protected function createApplication(array $providers = []): Application
+    {
+        $this->prepareTheme();
+        // Packages may query core tables while booting, before WordPress's activation hooks run.
+        add_action('meros_framework_configured', fn (Provider $framework) => $this->installProviderTables($framework));
+        return parent::createApplication([FrameworkServiceProvider::class, ...$providers]);
+    }
+
+    /**
+     * Prepare a fixture theme and its Composer package discovery metadata.
+     *
+     * @return void
+     */
+    protected function prepareTheme(): void
     {
         $root = dirname(__DIR__, 2);
         $this->files->ensureDirectoryExists($this->directory . '/vendor/mirror-and-mountain');
@@ -31,9 +50,6 @@ abstract class WordPressTestCase extends FoundationsWordPressTestCase
         }
         $this->files->ensureDirectoryExists($this->directory . '/vendor/composer');
         $this->files->put($this->directory . '/vendor/composer/installed.json', json_encode(['packages' => $packages], JSON_THROW_ON_ERROR));
-        // Packages may query core tables while booting, before WordPress's activation hooks run.
-        add_action('meros_framework_configured', fn (Provider $framework) => $this->installProviderTables($framework));
-        return parent::createApplication([FrameworkServiceProvider::class, ...$providers]);
     }
 
     /** @return array<string, string> Composer package names mapped to repository roots. */

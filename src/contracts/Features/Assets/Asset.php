@@ -777,6 +777,29 @@ class Asset extends Feature implements Registrable, Makeable {
     }
 
     /**
+     * Return the configured local asset path, if any.
+     *
+     * @return string
+     */
+    final public function getPath(): string {
+        return $this->path;
+    }
+
+    /**
+     * Return the arguments used for native script or style registration.
+     *
+     * @return array{src: string, deps: array, ver: string, in_footer: bool}
+     */
+    final public function getRegistrationArgs(): array {
+        return [
+            'src' => $this->src,
+            'deps' => $this->dependencies,
+            'ver' => $this->version,
+            'in_footer' => $this->inFooter,
+        ];
+    }
+
+    /**
      * Returns whether the asset is a script.
      *
      * @return boolean

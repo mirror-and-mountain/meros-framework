@@ -345,6 +345,15 @@ final class SettingsField {
     }
 
     /**
+     * Return the coordinates used for native settings-field registration.
+     *
+     * @return array{id: string, page: string, section: string}
+     */
+    public function getRegistrationIdentity(): array {
+        return ['id' => $this->id, 'page' => $this->pageSlug, 'section' => $this->sectionId];
+    }
+
+    /**
      * Associates a Field instance with this SettingsField.
      *
      * @param Field $field The Field instance to associate.

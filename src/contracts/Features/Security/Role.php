@@ -158,13 +158,8 @@ class Role extends Feature implements Makeable, Registrable {
      */
     final public function register(): void {
         $handle = $this->getIdentifier();
-        $settings = self::getSettings();
-        $roleConfigurations = $settings['role_capabilities'] ?? [];
+        $capabilities = $this->getEffectiveCapabilities();
 
-        $overrides = is_array($roleConfigurations)
-            ? ($roleConfigurations[$handle] ?? [])
-            : [];
-            
         $role = \get_role($handle);
 
         if (!$role) {
@@ -175,6 +170,29 @@ class Role extends Feature implements Makeable, Registrable {
         if (!$role) {
             throw new \RuntimeException("WordPress could not register the '{$handle}' role.");
         }
+
+        foreach ($capabilities as $capability => $enabled) {
+            if ($enabled && !$role->has_cap($capability)) {
+                $role->add_cap($capability);
+            } elseif (!$enabled && $role->has_cap($capability)) {
+                $role->remove_cap($capability);
+            }
+        }
+    }
+
+    /**
+     * Resolve declared grants with the permitted user-configurable overrides.
+     *
+     * @return array<string, bool>
+     */
+    final public function getEffectiveCapabilities(): array {
+        $handle = $this->getIdentifier();
+        $settings = self::getSettings();
+        $roleConfigurations = $settings['role_capabilities'] ?? [];
+
+        $overrides = is_array($roleConfigurations)
+            ? ($roleConfigurations[$handle] ?? [])
+            : [];
 
         $capabilities = $this->capabilities;
         if ($this->userConfigurable && is_array($overrides)) {
@@ -199,12 +217,9 @@ class Role extends Feature implements Makeable, Registrable {
                 $enabled = $overrides[$capability];
             }
 
-            if ($enabled && !$role->has_cap($capability)) {
-                $role->add_cap($capability);
-            } elseif (!$enabled && $role->has_cap($capability)) {
-                $role->remove_cap($capability);
-            }
+            $capabilities[$capability] = $enabled;
         }
+        return $capabilities;
     }
 
     /**

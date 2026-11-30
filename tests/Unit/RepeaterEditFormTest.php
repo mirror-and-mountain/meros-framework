@@ -17,11 +17,14 @@ use MM\Meros\Facades\Components\Forms;
 use MM\Meros\Testing\FeatureProvider;
 use MM\Meros\Testing\TestCase;
 
+require_once dirname(__DIR__) . '/Support/WordPressFunctionDoubles.php';
+
 final class RepeaterEditFormTest extends TestCase {
     private FeatureProvider $provider;
 
     protected function setUp(): void {
         parent::setUp();
+        \MM\Meros\Tests\Support\WordPressFunctionDoublesState::$mode = 'repeater';
         $this->createApplication([\Livewire\LivewireServiceProvider::class, \Carbon\Laravel\ServiceProvider::class]);
         $this->provider = new FeatureProvider($this->directory);
         foreach (['text' => Text::class, 'hidden' => Hidden::class, 'repeater' => Repeater::class] as $alias => $class) {
@@ -187,16 +190,3 @@ final class RepeaterLoaderFixture extends Component {
         return view('repeater-tests::fixture');
     }
 }
-
-namespace MM\Meros\Support;
-
-if (!function_exists(__NAMESPACE__ . '\admin_url')) {
-    function admin_url(string $path): string { return 'https://meros.test/wp-admin/' . $path; }
-}
-if (!function_exists(__NAMESPACE__ . '\is_user_logged_in')) {
-    function is_user_logged_in(): bool { return false; }
-}
-
-namespace MM\Meros\Contracts\Features\Components;
-
-function wp_unslash($value) { return is_array($value) ? array_map(__FUNCTION__, $value) : stripslashes($value); }

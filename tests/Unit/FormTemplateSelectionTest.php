@@ -11,9 +11,12 @@ namespace MM\Meros\Tests\Unit {
     use MM\Meros\Testing\FeatureProvider;
     use MM\Meros\Testing\TestCase;
 
+    require_once dirname(__DIR__) . '/Support/WordPressFunctionDoubles.php';
+
     final class FormTemplateSelectionTest extends TestCase {
         protected function setUp(): void {
             parent::setUp();
+            \MM\Meros\Tests\Support\WordPressFunctionDoublesState::$mode = 'forms';
             WordPressState::$hooks = [];
             FormTemplateSelectionState::$meta = [];
         }
@@ -145,43 +148,5 @@ namespace MM\Meros\Tests\Unit {
 
     final class FormTemplateSelectionState {
         public static array $meta = [];
-    }
-}
-
-namespace MM\Meros\Contracts\Features\Content\Concerns {
-    use MM\Meros\Tests\Unit\FormTemplateSelectionState;
-
-    function get_post_meta(int $postId, string $key = '', bool $single = false): mixed {
-        return FormTemplateSelectionState::$meta[$postId][$key] ?? '';
-    }
-
-    function update_post_meta(int $postId, string $key, mixed $value): bool {
-        FormTemplateSelectionState::$meta[$postId][$key] = $value;
-        return true;
-    }
-
-    function delete_post_meta(int $postId, string $key): bool {
-        unset(FormTemplateSelectionState::$meta[$postId][$key]);
-        return true;
-    }
-
-    function metadata_exists(string $type, int $postId, string $key): bool {
-        return array_key_exists($key, FormTemplateSelectionState::$meta[$postId] ?? []);
-    }
-
-    if (!function_exists(__NAMESPACE__ . '\wp_slash')) {
-        function wp_slash(mixed $value): mixed { return $value; }
-    }
-    if (!function_exists(__NAMESPACE__ . '\wp_json_encode')) {
-        function wp_json_encode(mixed $value): string { return json_encode($value, JSON_THROW_ON_ERROR); }
-    }
-}
-
-namespace MM\Meros\Support {
-    if (!function_exists(__NAMESPACE__ . '\admin_url')) {
-        function admin_url(string $path): string { return 'https://meros.test/wp-admin/' . $path; }
-    }
-    if (!function_exists(__NAMESPACE__ . '\is_user_logged_in')) {
-        function is_user_logged_in(): bool { return false; }
     }
 }

@@ -828,6 +828,15 @@ class Page extends Feature implements Registrable, Makeable {
     }
 
     /**
+     * Return the native admin menu area for this page.
+     *
+     * @return string
+     */
+    final public function getArea(): string {
+        return $this->area;
+    }
+
+    /**
      * Gets the icon URL of the menu page.
      *
      * @return string

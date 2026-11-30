@@ -33,6 +33,7 @@
     },
     "autoload": {
         "psr-4": {
+            "MM\\Meros\\Testing\\": "src/testing/",
             "MM\\Meros\\": "src/",
             "MM\\Meros\\App\\": "src/app/",
             "MM\\Meros\\Contracts\\": "src/contracts/",

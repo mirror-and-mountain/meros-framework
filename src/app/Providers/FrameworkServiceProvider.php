@@ -404,6 +404,13 @@ class FrameworkServiceProvider extends MerosServiceProvider {
             \WP_CLI::add_command('meros:integration', $integrationCli);
             \WP_CLI::add_command('meros:make', new \MM\Meros\Scripts\MakeCommands());
 
+            add_action('meros_cli_registered', function (\MM\Meros\Foundations\Application $app): void {
+                $tests = new \MM\Meros\Scripts\FeatureTestCommands($app);
+                foreach (\MM\Meros\Testing\FeatureChecks::CATEGORIES as $type) {
+                    \WP_CLI::add_command('meros:test ' . $type, [$tests, $type]);
+                }
+            });
+
             if (getenv('MEROS_ENVIRONMENT') === 'true') {
                 $environmentsCli = new \MM\Meros\Scripts\EnvironmentCommands();
                 \WP_CLI::add_command('meros:env', $environmentsCli);

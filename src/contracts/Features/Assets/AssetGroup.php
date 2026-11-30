@@ -257,6 +257,15 @@ class AssetGroup extends Feature implements Registrable, Makeable {
         return $this;
     }
 
+    /**
+     * Return the action scheduled for this group's enabled assets.
+     *
+     * @return string Empty, register or enqueue.
+     */
+    final public function getWhenEnabledAction(): string {
+        return $this->whenEnabledAction;
+    }
+
     // =========================================================================
     // Attribute Setters
     // =========================================================================

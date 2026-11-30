@@ -34,6 +34,8 @@ use MM\Meros\Facades\Automation\FlowActions;
 use MM\Meros\Support\FormActionsRunner;
 use MM\Meros\Support\MerosAPITemplateStructure;
 
+require_once dirname(__DIR__) . '/Support/WordPressFunctionDoubles.php';
+
 final class MerosAPITest extends TestCase {
     public static array $meta = [];
     private ?ConnectionResolverInterface $originalResolver;
@@ -48,6 +50,7 @@ final class MerosAPITest extends TestCase {
      */
     protected function setUp(): void {
         parent::setUp();
+        \MM\Meros\Tests\Support\WordPressFunctionDoublesState::$mode = 'api';
         $this->app['config']->set('app.debug', true);
         $this->originalResolver = Model::getConnectionResolver();
 
@@ -1114,12 +1117,6 @@ class APILockedFormHost extends PostType implements FormHost {
 }
 }
 
-namespace MM\Meros\Contracts\Features\Content {
-    if (!function_exists(__NAMESPACE__ . '\\get_object_taxonomies')) {
-        function get_object_taxonomies(string $handle): array { return []; }
-    }
-}
-
 namespace MM\Meros\Contracts\Features\Data {
     if (!function_exists(__NAMESPACE__ . '\\get_post_meta')) {
         function get_post_meta(int $postId, string $key, bool $single): array {
@@ -1132,90 +1129,9 @@ namespace MM\Meros\Contracts\Features\Data {
     }
 }
 
-namespace MM\Meros\Contracts\Features\Content\Concerns {
-    /**
-     * Encodes normalized action configuration for the editor.
-     *
-     * @param mixed $value The configuration.
-     * @return string
-     */
-    function wp_json_encode(mixed $value): string { return json_encode($value, JSON_THROW_ON_ERROR); }
-
-    /**
-     * Writes form selection and action metadata to the isolated database.
-     *
-     * @param int $postId The post ID.
-     * @param string $key The metadata key.
-     * @param mixed $value The metadata value.
-     * @return bool
-     */
-    function update_post_meta(int $postId, string $key, mixed $value): bool {
-        return \MM\Meros\Support\update_post_meta($postId, $key, $value);
-    }
-
-    /**
-     * Removes form metadata from the isolated database.
-     *
-     * @param int $postId The post ID.
-     * @param string $key The metadata key.
-     * @return bool
-     */
-    function delete_post_meta(int $postId, string $key): bool {
-        return \MM\Meros\Support\delete_post_meta($postId, $key);
-    }
-
-    /**
-     * Provides the isolated equivalent of WordPress input slashing.
-     *
-     * @param mixed $value The value to slash.
-     * @return mixed
-     */
-    function wp_slash(mixed $value): mixed { return $value; }
-
-    /**
-     * Reads form metadata from the isolated test database.
-     *
-     * @param int $postId The post ID.
-     * @param string $key The storage key.
-     * @param bool $single Whether to return a single value.
-     * @return mixed
-     */
-    function get_post_meta(int $postId, string $key, bool $single): mixed {
-        $value = \MM\Meros\App\Models\PostMeta::where('post_id', $postId)->where('meta_key', $key)->value('meta_value');
-        return $value === null ? '' : unserialize($value, ['allowed_classes' => false]);
-    }
-
-    /**
-     * Checks for metadata in the isolated test database.
-     *
-     * @param string $type The object type.
-     * @param int $postId The post ID.
-     * @param string $key The storage key.
-     * @return bool
-     */
-    function metadata_exists(string $type, int $postId, string $key): bool {
-        return \MM\Meros\App\Models\PostMeta::where('post_id', $postId)->where('meta_key', $key)->exists();
-    }
-}
-
 namespace MM\Meros\Support {
     use Illuminate\Database\Eloquent\Model;
     use MM\Meros\Tests\Unit\APIWriteState;
-
-    /**
-     * Returns the isolated admin URL used during component initialization.
-     *
-     * @param string $path The admin path.
-     * @return string
-     */
-    function admin_url(string $path): string { return 'https://meros.test/wp-admin/' . $path; }
-
-    /**
-     * API component definitions are initialized without a WordPress user session.
-     *
-     * @return bool
-     */
-    function is_user_logged_in(): bool { return false; }
 
     /**
      * Identifies WordPress error results.
@@ -1383,14 +1299,4 @@ namespace MM\Meros\Support {
     function get_post(int $id): ?object {
         return Model::getConnectionResolver()->connection()->table('posts')->where('ID', $id)->first();
     }
-}
-
-namespace MM\Meros\Contracts\Features\Components {
-    /**
-     * Component inputs in these tests are already unslashed.
-     *
-     * @param mixed $value The component property.
-     * @return mixed
-     */
-    function wp_unslash(mixed $value): mixed { return $value; }
 }

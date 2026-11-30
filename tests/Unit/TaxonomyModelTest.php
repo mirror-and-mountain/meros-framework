@@ -17,12 +17,15 @@ use MM\Meros\Testing\TestCase;
 use ReflectionClass;
 use ReflectionProperty;
 
+require_once dirname(__DIR__) . '/Support/WordPressFunctionDoubles.php';
+
 final class TaxonomyModelTest extends TestCase {
     public static array $associatedTaxonomies = [];
     private ?ConnectionResolverInterface $originalResolver;
 
     protected function setUp(): void {
         parent::setUp();
+        \MM\Meros\Tests\Support\WordPressFunctionDoublesState::$mode = 'taxonomy-model';
         self::$associatedTaxonomies = [];
         $this->originalResolver = Model::getConnectionResolver();
         $capsule = new Capsule();
@@ -158,10 +161,4 @@ final class TaxonomyModelTest extends TestCase {
         $this->expectExceptionMessage("Taxonomy record '201' references a missing term.");
         $postType->inspect(11);
     }
-}
-
-namespace MM\Meros\Contracts\Features\Content;
-
-function get_object_taxonomies(string $handle): array {
-    return \MM\Meros\Tests\Unit\TaxonomyModelTest::$associatedTaxonomies[$handle] ?? [];
 }

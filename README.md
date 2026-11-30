@@ -11,6 +11,34 @@ services for Meros themes, powered by Meros Foundations.
 
 Detailed documentation is maintained in [meros-docs](https://github.com/mirror-and-mountain/meros-docs).
 
+## Testing before a pull request or release
+
+Run `composer test` and `composer test:integration` from a source checkout with
+development dependencies. From a consuming theme, also run:
+
+```sh
+wp meros:test settings --all --provider=framework
+wp meros:test postTypes --all --provider=framework
+```
+
+Reusable checks also cover settings containers/UI, post meta items/containers,
+taxonomies, assets/groups, static/dynamic blocks, admin pages, roles/capabilities,
+tables and integrations. Every category accepts a name or `--all`, plus provider
+scoping, for example:
+
+```sh
+wp meros:test postMeta --all --provider=framework
+wp meros:test assets --all --provider=theme
+wp meros:test blocks --all --provider=meros_blocks
+```
+
+Disabled block/asset-group defaults are preserved and reported as skipped, not
+passed; an all-skipped selection is not a passing release gate. Checks boot actual
+project code in a separate WordPress test environment and require a dedicated
+test database. They complement, rather than replace, MFA, forms and API regression
+tests. See the [testing workflow](https://github.com/mirror-and-mountain/meros-docs/blob/main/framework/testing/README.md)
+for setup, provider scopes and CI/release gates.
+
 ## Theme API keys
 
 New API keys appear once on the theme settings page after saving. Copy them

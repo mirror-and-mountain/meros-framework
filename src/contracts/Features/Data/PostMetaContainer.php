@@ -131,6 +131,24 @@ class PostMetaContainer extends DataContainer {
             return;
         }
 
+        $args = $this->getRegistrationArgs();
+
+        foreach ($this->postTypes as $postType) {
+            register_post_meta($postType, $this->name, $args);
+            add_action('save_post_' . $postType, [$this, '__savePost']);
+        }
+
+        if ($this->fieldGroupInstance !== null) {
+            $this->registerMetaBoxes();
+        }
+    }
+
+    /**
+     * Return the arguments used to register this container with WordPress.
+     *
+     * @return array<string, mixed>
+     */
+    final public function getRegistrationArgs(): array {
         $args = array_merge($this->args, [
             'type'              => 'object',
             'label'             => $this->getLabel(),
@@ -145,14 +163,16 @@ class PostMetaContainer extends DataContainer {
             $args['auth_callback'] = [$this, 'defaultAuthCallback'];
         }
 
-        foreach ($this->postTypes as $postType) {
-            register_post_meta($postType, $this->name, $args);
-            add_action('save_post_' . $postType, [$this, '__savePost']);
-        }
+        return $args;
+    }
 
-        if ($this->fieldGroupInstance !== null) {
-            $this->registerMetaBoxes();
-        }
+    /**
+     * Return the post types associated with this container.
+     *
+     * @return string[]
+     */
+    final public function getPostTypes(): array {
+        return $this->postTypes;
     }
 
     /**
