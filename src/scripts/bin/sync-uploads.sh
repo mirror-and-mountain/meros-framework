@@ -1,4 +1,7 @@
 #!/bin/bash
+if [ "${MEROS_SYNC_MANAGED:-}" = 1 ]; then
+    exec bash "$(dirname "$0")/managed-sync.sh" "$@"
+fi
 set -e
 
 cleanup() {

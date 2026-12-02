@@ -61,6 +61,13 @@ class EnvironmentManager {
      */
     private bool $isLocal = false;
 
+    /**
+     * Whether the environment is managed.
+     *
+     * @var boolean
+     */
+    private bool $managed = false;
+
     /** 
      * The environment configuration.
      * 
@@ -82,14 +89,39 @@ class EnvironmentManager {
      */
     private string $error = '';
 
+    /**
+     * Initializes a managed or standalone environment without requiring Laravel.
+     *
+     * @param string $name The environment name.
+     * @param string $themePath The theme path.
+     * @return void
+     */
     private function __construct(string $name, string $themePath) {
         $this->name = $name === 'local' ? 'local_dev' : $name;
 
         $separator = DIRECTORY_SEPARATOR;
-        $this->themePath = realpath( $themePath );
+        $this->themePath = realpath( $themePath ) ?: $themePath;
         $this->themeSlug = basename( $this->themePath );
         $this->isLocal   = $this->name === 'local_dev';
         
+        try {
+            $managedConfig = ManagedEnvironmentConfig::load();
+        } catch (\RuntimeException $exception) {
+            $this->error = $exception->getMessage();
+            return;
+        }
+        if ($managedConfig !== null) {
+            $this->managed = true;
+            $this->isLocal = false;
+            $this->config = $managedConfig['remote_environments'][$name] ?? [];
+            if ($this->config === []) {
+                $this->error = 'Environment configuration not found.';
+                return;
+            }
+            $this->scriptsPath = __DIR__ . $separator . 'bin';
+            $this->initScripts($separator);
+            return;
+        }
         $initialised = $this->initFrameworkPath( $separator );
         if ( $initialised !== true ) {
             $this->error = $initialised;
@@ -257,9 +289,19 @@ PHP;
 
         $script = $this->scripts['connect-env'] ?? '';
         if ($script === '') {
-            return 'Connect script not found.';
+            $this->error = 'Connect script not found.';
+            return false;
         }
 
+        if ($this->managed) {
+            $command = 'MEROS_SYNC_MANAGED=1 bash ' . escapeshellarg($script) . ' '
+                . escapeshellarg(base64_encode(json_encode(['source' => $this->config])));
+            passthru($command, $return_var);
+            if ($return_var !== 0) {
+                $this->error = 'Failed to connect to managed environment.';
+            }
+            return $return_var === 0;
+        }
         $command = 'bash ' . escapeshellarg($script) . ' ' ;
         $command .= $this->getSSHCommand();
 
@@ -281,6 +323,10 @@ PHP;
      * @return bool  True on success, false on failure.
      */
     public function syncTheme(string $destName, bool $composerUpdate = false): bool {
+        if ($this->managed) {
+            $this->error = 'Managed sync must use the validated pair policy.';
+            return false;
+        }
         if ($this->error !== '') {
             return false;
         }
@@ -350,6 +396,10 @@ PHP;
         bool   $dropTables = false,
         bool   $searchReplace = true
     ): bool {
+        if ($this->managed) {
+            $this->error = 'Managed sync must use the validated pair policy.';
+            return false;
+        }
         if ($this->error !== '') {
             return false;
         }
@@ -415,6 +465,10 @@ PHP;
      * @return bool True on success, false on failure.
      */
     public function syncPlugins(string $destName, array|string $plugins, bool $activate = true): bool {
+        if ($this->managed) {
+            $this->error = 'Managed sync must use the validated pair policy.';
+            return false;
+        }
         if ($this->error !== '') {
             return false;
         }
@@ -473,6 +527,10 @@ PHP;
      * @return bool True on success, false on failure.
      */
     public function syncUploads(string $destName): bool {
+        if ($this->managed) {
+            $this->error = 'Managed sync must use the validated pair policy.';
+            return false;
+        }
         if ($this->error !== '') {
             return false;
         }
@@ -543,7 +601,8 @@ PHP;
     public function getSSHCommand(): string {
         $command = escapeshellarg($this->config['path']) . ' ';        
         if (! $this->isLocal ) {
-            $command .= escapeshellarg($this->config['ssh']['user'] . '@' . $this->config['ssh']['host']) . ' ';
+            $host = $this->managed ? $this->config['ssh']['host'] : $this->config['ssh']['user'] . '@' . $this->config['ssh']['host'];
+            $command .= escapeshellarg($host) . ' ';
             $command .= escapeshellarg($this->config['ssh']['port']) . ' ';
             $command .= escapeshellarg($this->config['ssh']['key']);
         } else {
@@ -713,6 +772,7 @@ PHP;
      */
     private function initRemoteConfig(string $separator): string|bool {
         $configPath = $this->themePath . $separator . 'config' . $separator . 'environments.php';
+        $config = [];
 
         if (file_exists($configPath)) {
             $environments = require $configPath;
@@ -819,7 +879,7 @@ PHP;
             $path = $this->scriptsPath . $separator . $script . '.sh';
             if (file_exists($path)) {
                 $this->scripts[$script] = $path;
-                if (! is_executable($path)) {
+                if (! $this->managed && ! is_executable($path)) {
                     chmod($path, 0755);
                 }
             }

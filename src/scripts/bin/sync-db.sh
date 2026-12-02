@@ -1,4 +1,7 @@
 #!/bin/bash
+if [ "${MEROS_SYNC_MANAGED:-}" = 1 ]; then
+    exec bash "$(dirname "$0")/managed-sync.sh" "$@"
+fi
 set -e
 
 cleanup() {
@@ -33,6 +36,11 @@ OPTIONS="${16:-""}"
 MAINTAIN_OPTIONS="${17:-""}"
 ADD_DROP_TABLE="${18:-"false"}"
 SEARCH_REPLACE="${19:-"true"}"
+
+if [ -z "$TABLES" ]; then
+    echo "No tables selected; refusing database export." >&2
+    exit 1
+fi
 
 # ---------------------------------------------------------------------
 # Constants

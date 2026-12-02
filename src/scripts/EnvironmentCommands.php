@@ -60,6 +60,9 @@ class EnvironmentCommands {
      * [--composer-update]
      * : Whether to run composer update on the destination server after the theme has been syncronised. (default: false)
      *
+     * [--yes]
+     * : Skip the confirmation prompt.
+     *
      *
      * ## EXAMPLES
      *
@@ -72,12 +75,37 @@ class EnvironmentCommands {
      *
      * @param  array  $args  Positional arguments.
      * @param  array  $assoc_args  Associative arguments.
+     * @return void
      */
     public function sync($args, $assoc_args) {
         // Parse arguments
         $from = $args[0];
         $to   = $args[1];
 
+        try {
+            $managed = ManagedEnvironmentConfig::load();
+            if ($managed !== null) {
+                $plan = ManagedEnvironmentSync::plan($managed, $from, $to);
+                \WP_CLI::warning(sprintf('Managed sync from "%s" to "%s": %s. Back up the destination first; this cannot be undone.', $from, $to, implode(', ', $plan['operations'])));
+                \WP_CLI::line('Selected policy: ' . json_encode($plan['policy'], JSON_UNESCAPED_SLASHES));
+                if ($to === 'production') {
+                    \WP_CLI::warning('This policy writes to production.');
+                }
+                \WP_CLI::confirm('Are you sure you want to proceed?', $assoc_args);
+                ManagedEnvironmentSync::execute($plan, [
+                    'drop_tables' => ($assoc_args['drop-table'] ?? false) === true,
+                    'search_replace' => ($assoc_args['search-replace'] ?? true) !== false,
+                    'activate_plugins' => ($assoc_args['activate-plugins'] ?? true) !== false,
+                    'composer_update' => ($assoc_args['composer-update'] ?? false) === true,
+                    'theme_slug' => basename(get_stylesheet_directory()),
+                ]);
+                \WP_CLI::success('Environment synchronisation completed successfully.');
+                return;
+            }
+        } catch (\RuntimeException $exception) {
+            \WP_CLI::error($exception->getMessage());
+            return;
+        }
         // Determine flags
         $addDropTable    = isset($assoc_args['drop-table']) && $assoc_args['drop-table'] === true ? true : false;
         $activatePlugins = isset($assoc_args['activate-plugins']) && $assoc_args['activate-plugins'] === false ? false : true;
@@ -160,7 +188,7 @@ class EnvironmentCommands {
         \WP_CLI::line(' ');
         \WP_CLI::line('It is highly recommended to back up your theme files and database on the destination environment before proceeding. This action cannot be undone.');
         
-        \WP_CLI::confirm('Are you sure you want to proceed?');
+        \WP_CLI::confirm('Are you sure you want to proceed?', $assoc_args);
 
         // Get Environment Manager
         $manager = EnvironmentManager::get($from);
@@ -178,13 +206,17 @@ class EnvironmentCommands {
         }
 
         // Sync database
-        $dbResult = $manager->syncDatabase($to, $tablesToSync, $optionsToSync, $optionsToMaintain, $addDropTable, $searchReplace);
-        if ($dbResult === false) {
-            $error = $manager->getError();
-            \WP_CLI::error($error);
-            return;
-        } else {
-            \WP_CLI::success(sprintf('Database sync from "%s" to "%s" completed successfully.', $from, $to));
+        if ($tablesToSync !== []) {
+            $dbResult = $manager->syncDatabase($to, $tablesToSync, $optionsToSync, $optionsToMaintain, $addDropTable, $searchReplace);
+            if ($dbResult === false) {
+                $error = $manager->getError();
+                \WP_CLI::error($error);
+                return;
+            } else {
+                \WP_CLI::success(sprintf('Database sync from "%s" to "%s" completed successfully.', $from, $to));
+            }
+        } elseif ($optionsToSync !== []) {
+            \WP_CLI::warning('No tables selected; legacy database and option sync was skipped.');
         }
 
         // Sync plugins

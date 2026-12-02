@@ -11,6 +11,78 @@ services for Meros themes, powered by Meros Foundations.
 
 Detailed documentation is maintained in [meros-docs](https://github.com/mirror-and-mountain/meros-docs).
 
+## Managed environment synchronisation
+
+The standalone Dev Container configuration remains unchanged when no managed
+configuration exists. For a managed site, its worker mounts a read-only JSON
+file at `/run/meros-sync/environments.json` and mounts the SSH private key and
+known-hosts file separately. `MEROS_PORTAL_ENVIRONMENTS_FILE` overrides the
+JSON path; an invalid or explicitly missing file is an error. The configuration
+is also available through `Config::get('environments')`, including before
+sync commands run. No theme configuration or keys are generated in the webroot.
+
+All three endpoints below belong to **one logical site and one worker**. Each
+site's sidecars need isolated network access to each other, key-only SSH, a
+pre-populated known-hosts file, rsync, WP-CLI and database client tools.
+Example (the endpoint map may contain only currently provisioned environments):
+
+```json
+{
+  "portal": {"environment": "development"},
+  "remote_environments": {
+    "development": {"url": "https://dev.example.com", "path": "/var/www/html/public", "ssh": {"host": "www-data@dev", "port": 2222, "key": "/run/meros-sync/id", "known_hosts": "/run/meros-sync/known_hosts"}, "options": {}},
+    "staging": {"url": "https://stage.example.com", "path": "/var/www/html/public", "ssh": {"host": "www-data@stage", "port": 2222, "key": "/run/meros-sync/id", "known_hosts": "/run/meros-sync/known_hosts"}, "options": {}},
+    "production": {"url": "https://example.com", "path": "/var/www/html/public", "ssh": {"host": "www-data@prod", "port": 2222, "key": "/run/meros-sync/id", "known_hosts": "/run/meros-sync/known_hosts"}, "options": {"blog_public": 1}}
+  },
+  "sync_templates": {
+    "default": {},
+    "development_to_staging": {"theme": true},
+    "staging_to_production": {"theme": true},
+    "production_to_development": {"tables": {"posts": true, "postmeta": true}, "uploads": true}
+  }
+}
+```
+
+Pair-specific policies replace `default`, rather than merging with it. When
+`development_to_staging` or `staging_to_production` is absent, its built-in
+policy selects only the theme. Other production writes, or production syncs
+including content, require an explicit pair-specific policy. An empty policy
+fails instead of running a sync. Provisioning
+never starts a sync. Production-to-development content pulls occur only on an
+explicit sync invocation. Confirm every sync and back up the destination:
+
+```sh
+wp meros:env sync development staging
+wp meros:env sync staging production --yes
+wp meros:env sync production development
+wp meros:env connect staging
+```
+
+`--yes` is intended for trusted portal execution. It skips interactive
+confirmation, not policy validation. Managed SSH always checks the supplied
+known-hosts file. Paths and rule patterns are validated before execution.
+Syncs use staging space on the invoking sidecar. Selected files can be
+overwritten, but managed file syncs do not delete destination files or copy
+symlinks. A file selection matching no source files fails before writing.
+
+Policies support `theme`, `files` (other `wp-content` files, excluding themes,
+plugins and uploads), `plugins`, and `uploads` as `true`, `false`, or
+`{"include":["..."],"exclude":["..."]}`. Include/exclude entries are rsync
+patterns relative to the selected directory; plugin entries are directory
+slugs. An include list restricts the selection; an exclude-only list selects
+everything else. The legacy plugin map `{"slug":false}` is also accepted.
+Theme `.env`, `.devcontainer`, `.git`, and `config/environments.php` are
+always excluded. `tables` maps unprefixed table names to booleans; only `true`
+entries are exported, and no tables means no database export. `options` lists
+individual WordPress options to copy independently of tables. Destination
+`options` are applied after a selected database/option operation. URL
+search/replace is limited to selected tables. Database prefixes are read
+using WP-CLI on each endpoint. `--drop-table`, `--search-replace`,
+`--activate-plugins`, and `--composer-update` control their respective
+operations; Composer must be available on the destination when requested.
+When plugins have exclusions and no explicit include list, activation is
+skipped rather than activating excluded plugins.
+
 ## Testing before a pull request or release
 
 Run `composer test` and `composer test:integration` from a source checkout with
