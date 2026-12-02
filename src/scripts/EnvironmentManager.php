@@ -61,13 +61,6 @@ class EnvironmentManager {
      */
     private bool $isLocal = false;
 
-    /**
-     * Whether the environment is managed.
-     *
-     * @var boolean
-     */
-    private bool $managed = false;
-
     /** 
      * The environment configuration.
      * 
@@ -90,7 +83,7 @@ class EnvironmentManager {
     private string $error = '';
 
     /**
-     * Initializes a managed or standalone environment without requiring Laravel.
+     * Initializes a standalone environment.
      *
      * @param string $name The environment name.
      * @param string $themePath The theme path.
@@ -104,24 +97,6 @@ class EnvironmentManager {
         $this->themeSlug = basename( $this->themePath );
         $this->isLocal   = $this->name === 'local_dev';
         
-        try {
-            $managedConfig = ManagedEnvironmentConfig::load();
-        } catch (\RuntimeException $exception) {
-            $this->error = $exception->getMessage();
-            return;
-        }
-        if ($managedConfig !== null) {
-            $this->managed = true;
-            $this->isLocal = false;
-            $this->config = $managedConfig['remote_environments'][$name] ?? [];
-            if ($this->config === []) {
-                $this->error = 'Environment configuration not found.';
-                return;
-            }
-            $this->scriptsPath = __DIR__ . $separator . 'bin';
-            $this->initScripts($separator);
-            return;
-        }
         $initialised = $this->initFrameworkPath( $separator );
         if ( $initialised !== true ) {
             $this->error = $initialised;
@@ -293,20 +268,12 @@ PHP;
             return false;
         }
 
-        if ($this->managed) {
-            $command = 'MEROS_SYNC_MANAGED=1 bash ' . escapeshellarg($script) . ' '
-                . escapeshellarg(base64_encode(json_encode(['source' => $this->config])));
-            passthru($command, $return_var);
-            if ($return_var !== 0) {
-                $this->error = 'Failed to connect to managed environment.';
-            }
-            return $return_var === 0;
-        }
         $command = 'bash ' . escapeshellarg($script) . ' ' ;
         $command .= $this->getSSHCommand();
 
         passthru($command, $return_var);
         if ($return_var !== 0) {
+            $this->error = 'Failed to connect to environment ' . $this->name . '.';
             return false;
         }
 
@@ -323,19 +290,14 @@ PHP;
      * @return bool  True on success, false on failure.
      */
     public function syncTheme(string $destName, bool $composerUpdate = false): bool {
-        if ($this->managed) {
-            $this->error = 'Managed sync must use the validated pair policy.';
-            return false;
-        }
         if ($this->error !== '') {
             return false;
         }
 
-        if ($destName === $this->name) {
-            $this->error = 'Source and destination environments cannot be the same.';
+        if (! $this->isLocal) {
+            $this->error = 'Theme sync is supported only from local to a remote environment.';
             return false;
         }
-
         if ($destName === 'local_dev' || $destName === 'local') {
             $this->error = 'Syncing the theme to local environment is not supported.';
             return false;
@@ -396,21 +358,16 @@ PHP;
         bool   $dropTables = false,
         bool   $searchReplace = true
     ): bool {
-        if ($this->managed) {
-            $this->error = 'Managed sync must use the validated pair policy.';
-            return false;
-        }
         if ($this->error !== '') {
             return false;
         }
 
         $destName = $destName === 'local' ? 'local_dev' : $destName;
 
-        if ($destName === $this->name) {
-            $this->error = 'Source and destination environments cannot be the same.';
+        if ($this->isLocal === ($destName === 'local_dev')) {
+            $this->error = 'Sync requires exactly one local and one remote environment.';
             return false;
         }
-
         $dest = EnvironmentManager::get($destName, $this->themePath);
         $destConfig = $dest->getConfig();
         if (is_string($destConfig)) {
@@ -465,21 +422,16 @@ PHP;
      * @return bool True on success, false on failure.
      */
     public function syncPlugins(string $destName, array|string $plugins, bool $activate = true): bool {
-        if ($this->managed) {
-            $this->error = 'Managed sync must use the validated pair policy.';
-            return false;
-        }
         if ($this->error !== '') {
             return false;
         }
 
         $destName = $destName === 'local' ? 'local_dev' : $destName;
 
-        if ($destName === $this->name) {
-            $this->error = 'Source and destination environments cannot be the same.';
+        if ($this->isLocal === ($destName === 'local_dev')) {
+            $this->error = 'Sync requires exactly one local and one remote environment.';
             return false;
         }
-
         if (! is_array($plugins) && $plugins !== 'all') {
             $this->error = 'Plugins must be an array of plugin slugs or "all".';
             return false;
@@ -527,21 +479,16 @@ PHP;
      * @return bool True on success, false on failure.
      */
     public function syncUploads(string $destName): bool {
-        if ($this->managed) {
-            $this->error = 'Managed sync must use the validated pair policy.';
-            return false;
-        }
         if ($this->error !== '') {
             return false;
         }
 
         $destName = $destName === 'local' ? 'local_dev' : $destName;
 
-        if ($destName === $this->name) {
-            $this->error = 'Source and destination environments cannot be the same.';
+        if ($this->isLocal === ($destName === 'local_dev')) {
+            $this->error = 'Sync requires exactly one local and one remote environment.';
             return false;
         }
-
         $dest = EnvironmentManager::get($destName, $this->themePath);
         $destConfig = $dest->getConfig();
         if (is_string($destConfig)) {
@@ -601,8 +548,7 @@ PHP;
     public function getSSHCommand(): string {
         $command = escapeshellarg($this->config['path']) . ' ';        
         if (! $this->isLocal ) {
-            $host = $this->managed ? $this->config['ssh']['host'] : $this->config['ssh']['user'] . '@' . $this->config['ssh']['host'];
-            $command .= escapeshellarg($host) . ' ';
+            $command .= escapeshellarg($this->config['ssh']['user'] . '@' . $this->config['ssh']['host']) . ' ';
             $command .= escapeshellarg($this->config['ssh']['port']) . ' ';
             $command .= escapeshellarg($this->config['ssh']['key']);
         } else {
@@ -879,7 +825,7 @@ PHP;
             $path = $this->scriptsPath . $separator . $script . '.sh';
             if (file_exists($path)) {
                 $this->scripts[$script] = $path;
-                if (! $this->managed && ! is_executable($path)) {
+                if (! is_executable($path)) {
                     chmod($path, 0755);
                 }
             }

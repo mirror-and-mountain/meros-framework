@@ -39,14 +39,14 @@ class EnvironmentCommands {
     }
 
     /**
-     * Syncs two environments.
+     * Syncs between the local environment and a configured remote environment.
      *
      * ## OPTIONS
      *
      * <from>
-     * : The environment to sync the theme from.
+     * : The source environment.
      * <to>
-     * : The environment to sync the theme to.
+     * : The destination environment.
      * 
      * [--drop-table]
      * : Whether to add a DROP TABLE statement before each CREATE TABLE statement in the generated SQL. (default: false)
@@ -67,7 +67,7 @@ class EnvironmentCommands {
      * ## EXAMPLES
      *
      * wp meros:env sync local development
-     * wp meros:env sync staging production
+     * wp meros:env sync production local
      *
      * @subcommand sync
      *
@@ -82,46 +82,20 @@ class EnvironmentCommands {
         $from = $args[0];
         $to   = $args[1];
 
-        try {
-            $managed = ManagedEnvironmentConfig::load();
-            if ($managed !== null) {
-                $plan = ManagedEnvironmentSync::plan($managed, $from, $to);
-                \WP_CLI::warning(sprintf('Managed sync from "%s" to "%s": %s. Back up the destination first; this cannot be undone.', $from, $to, implode(', ', $plan['operations'])));
-                \WP_CLI::line('Selected policy: ' . json_encode($plan['policy'], JSON_UNESCAPED_SLASHES));
-                if ($to === 'production') {
-                    \WP_CLI::warning('This policy writes to production.');
-                }
-                \WP_CLI::confirm('Are you sure you want to proceed?', $assoc_args);
-                ManagedEnvironmentSync::execute($plan, [
-                    'drop_tables' => ($assoc_args['drop-table'] ?? false) === true,
-                    'search_replace' => ($assoc_args['search-replace'] ?? true) !== false,
-                    'activate_plugins' => ($assoc_args['activate-plugins'] ?? true) !== false,
-                    'composer_update' => ($assoc_args['composer-update'] ?? false) === true,
-                    'theme_slug' => basename(get_stylesheet_directory()),
-                ]);
-                \WP_CLI::success('Environment synchronisation completed successfully.');
-                return;
-            }
-        } catch (\RuntimeException $exception) {
-            \WP_CLI::error($exception->getMessage());
+        if (($from === 'local') === ($to === 'local') || $from === 'local_dev' || $to === 'local_dev') {
+            \WP_CLI::error('Sync requires exactly one "local" environment and one configured remote environment.');
             return;
         }
         // Determine flags
         $addDropTable    = isset($assoc_args['drop-table']) && $assoc_args['drop-table'] === true ? true : false;
         $activatePlugins = isset($assoc_args['activate-plugins']) && $assoc_args['activate-plugins'] === false ? false : true;
         $searchReplace   = isset($assoc_args['search-replace']) && $assoc_args['search-replace'] === false ? false : true;
-        $composerUpdate  = false;
+        $composerUpdate  = isset($assoc_args['composer-update']) && $assoc_args['composer-update'] === true ? true : false;
 
         // Get environments config
         $environmentsConfig = Config::get('environments');
 
         // Validate environments
-        $isLocal = $from === 'local' || $to === 'local';
-
-        if ($isLocal) {
-            $composerUpdate = isset($assoc_args['composer-update']) && $assoc_args['composer-update'] === true ? true : false; 
-        }
-
         if (! isset($environmentsConfig['remote_environments'][$from]) && $from !== 'local') {
             \WP_CLI::error(sprintf('Source environment "%s" is not defined in the configuration.', $from));
             return;
@@ -133,8 +107,7 @@ class EnvironmentCommands {
         }
 
         // Set the environments
-        $sourceConfig = $isLocal && $from === 'local' ? 'local' : $environmentsConfig['remote_environments'][$from];
-        $destConfig   = $isLocal && $to === 'local' ? 'local' : $environmentsConfig['remote_environments'][$to];
+        $destConfig = $to === 'local' ? 'local' : $environmentsConfig['remote_environments'][$to];
 
         // Determine the sync template key
         $templateKey = sprintf('%s_to_%s', $from, $to);
@@ -216,7 +189,7 @@ class EnvironmentCommands {
                 \WP_CLI::success(sprintf('Database sync from "%s" to "%s" completed successfully.', $from, $to));
             }
         } elseif ($optionsToSync !== []) {
-            \WP_CLI::warning('No tables selected; legacy database and option sync was skipped.');
+            \WP_CLI::warning('No tables selected; database and option sync was skipped.');
         }
 
         // Sync plugins

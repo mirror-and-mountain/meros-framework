@@ -1,9 +1,0 @@
-#!/bin/bash
-printf 'ssh %s\n' "$*" >> "$MEROS_TEST_LOG"
-case "$*" in
-    *"wp db prefix"*) printf 'wp_\n' ;;
-    *"wp db export"*) [ "${MEROS_TEST_EXPORT_FAIL:-}" != 1 ] || exit 1; printf 'CREATE TABLE `wp_posts` (id int);\n' ;;
-    *"wp db import"*) cat >/dev/null ;;
-    *"wp option get"*) printf '"test"\n' ;;
-    *"wp option update"*) cat >/dev/null ;;
-esac

@@ -1,7 +1,4 @@
 #!/bin/bash
-if [ "${MEROS_SYNC_MANAGED:-}" = 1 ]; then
-    exec bash "$(dirname "$0")/managed-sync.sh" "$1" connect
-fi
 set +e
 
 # --- Get Parameters from Command Line ---

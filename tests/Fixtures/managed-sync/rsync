@@ -1,6 +1,0 @@
-#!/bin/bash
-printf 'rsync %s\n' "$*" >> "$MEROS_TEST_LOG"
-for argument in "$@"; do target="$argument"; done
-case "$target" in
-    /*) [ "${MEROS_TEST_EMPTY:-}" = 1 ] || touch "$target/fixture.php" ;;
-esac

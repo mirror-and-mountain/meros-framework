@@ -1,7 +1,4 @@
 #!/bin/bash
-if [ "${MEROS_SYNC_MANAGED:-}" = 1 ]; then
-    exec bash "$(dirname "$0")/managed-sync.sh" "$@"
-fi
 set -e
 
 cleanup() {
@@ -36,6 +33,13 @@ OPTIONS="${16:-""}"
 MAINTAIN_OPTIONS="${17:-""}"
 ADD_DROP_TABLE="${18:-"false"}"
 SEARCH_REPLACE="${19:-"true"}"
+
+if [ -z "$SOURCE_ENV" ] || [ -z "$DEST_ENV" ] || [ "$SOURCE_ENV" = 'local' ] || [ "$DEST_ENV" = 'local' ] || \
+    { [ "$SOURCE_ENV" = 'local_dev' ] && [ "$DEST_ENV" = 'local_dev' ]; } || \
+    { [ "$SOURCE_ENV" != 'local_dev' ] && [ "$DEST_ENV" != 'local_dev' ]; }; then
+    echo "Sync requires exactly one local and one remote environment." >&2
+    exit 1
+fi
 
 if [ -z "$TABLES" ]; then
     echo "No tables selected; refusing database export." >&2
@@ -129,17 +133,6 @@ if [ -n "$OPTIONS" ]; then
         for opt in "${OPTIONS[@]}"; do
             VALUE=$(wp option get "$opt" --path="$SOURCE_PATH" 2>/dev/null || true)
 
-            if [ -n "$VALUE" ]; then
-                ssh -i "${DEST_SSH_KEY}" -p "${DEST_SSH_PORT}" "${DEST_SSH_HOST}" -o StrictHostKeyChecking=no \
-                    "wp option update '$opt' '$VALUE' --path='${DEST_PATH}'"
-            fi
-        done
-    else
-        IFS=',' read -ra OPTIONS <<< "$OPTIONS"
-        for opt in "${OPTIONS[@]}"; do
-            VALUE=$(ssh -i "${SOURCE_SSH_KEY}" -p "${SOURCE_SSH_PORT}" "${SOURCE_SSH_HOST}" -o StrictHostKeyChecking=no \
-                "wp option get '$opt' --path='${SOURCE_PATH}'" 2>/dev/null || true)
-            
             if [ -n "$VALUE" ]; then
                 ssh -i "${DEST_SSH_KEY}" -p "${DEST_SSH_PORT}" "${DEST_SSH_HOST}" -o StrictHostKeyChecking=no \
                     "wp option update '$opt' '$VALUE' --path='${DEST_PATH}'"

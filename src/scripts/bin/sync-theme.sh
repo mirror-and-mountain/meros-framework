@@ -1,16 +1,5 @@
 #!/bin/bash
-if [ "${MEROS_SYNC_MANAGED:-}" = 1 ]; then
-    exec bash "$(dirname "$0")/managed-sync.sh" "$@"
-fi
 set -e
-
-cleanup() {
-    [ -n "$TMP_DIR" ] && rm -rf "$TMP_DIR"
-}
-
-on_error() {
-    echo "Error on line $LINENO on host: $(hostname)"
-}
 
 # ---------------------------------------------------------------------
 # Parameters
@@ -32,6 +21,11 @@ SOURCE_SSH_KEY="${13:-""}"
 
 COMPOSER_UPDATE="${14:-"FALSE"}"
 
+if [ "$SOURCE_ENV" != 'local_dev' ] || [ -z "$DEST_ENV" ] || [ "$DEST_ENV" = 'local_dev' ] || [ "$DEST_ENV" = 'local' ]; then
+    echo "Theme sync requires a local source and a remote destination." >&2
+    exit 1
+fi
+
 PHPUNIT_EXCLUDES=(
     --exclude='/tests/'
     --exclude='/tools/testing/'
@@ -44,7 +38,7 @@ PHPUNIT_EXCLUDES=(
 # ---------------------------------------------------------------------
 # Sync Operation - From Local to Remote
 # ---------------------------------------------------------------------
-if [ $SOURCE_ENV = 'local_dev' ]; then
+if [ "$SOURCE_ENV" = 'local_dev' ]; then
     # Ensure theme directory exists on destination
     ssh -i "${DEST_SSH_KEY}" -p "${DEST_SSH_PORT}" "${DEST_SSH_HOST}" -o StrictHostKeyChecking=no \
         "[ -d '${DEST_PATH}/wp-content/themes/${THEME_SLUG}' ] || { \
@@ -106,39 +100,4 @@ if [ $SOURCE_ENV = 'local_dev' ]; then
     ssh -i "${DEST_SSH_KEY}" -p "${DEST_SSH_PORT}" "${DEST_SSH_HOST}" -o StrictHostKeyChecking=no \
         "wp theme activate '${THEME_SLUG}' --url='${DEST_URL}' --path='${DEST_PATH}' --quiet"
     
-# ---------------------------------------------------------------------
-# Sync Operation - From Remote to Remote (Staged)
-# ---------------------------------------------------------------------
-else 
-    echo "Performing staged sync of theme '${THEME_SLUG}' from '${SOURCE_ENV}' to '${DEST_ENV}'..."
-    TMP_DIR=$(mktemp -d)
-    trap cleanup EXIT
-    trap on_error ERR
-    mkdir -p "$TMP_DIR/remote-theme"
-
-    # Ensure source theme exists
-    ssh -i "${SOURCE_SSH_KEY}" -p "${SOURCE_SSH_PORT}" "${SOURCE_SSH_HOST}" -o StrictHostKeyChecking=no \
-        "[ -d '${SOURCE_PATH}/wp-content/themes/${THEME_SLUG}' ]" || {
-            echo "Error: Source theme directory does not exist."
-            exit 1
-        }
-
-    # Pull source remote to local temp
-    rsync -avz \
-        -e "ssh -i ${SOURCE_SSH_KEY} -p ${SOURCE_SSH_PORT}" \
-        "${SOURCE_SSH_HOST}:${SOURCE_PATH}/wp-content/themes/${THEME_SLUG}/" \
-        "$TMP_DIR/remote-theme/" \
-        "${PHPUNIT_EXCLUDES[@]}"
-
-    # Push local temp to dest remote
-    rsync -avz \
-        -e "ssh -i ${DEST_SSH_KEY} -p ${DEST_SSH_PORT}" \
-        "$TMP_DIR/remote-theme/" \
-        "${DEST_SSH_HOST}:${DEST_PATH}/wp-content/themes/${THEME_SLUG}/" \
-        "${PHPUNIT_EXCLUDES[@]}" \
-        --delete
-
-    echo "Activating theme '${THEME_SLUG}' on destination..."
-    ssh -i "${DEST_SSH_KEY}" -p "${DEST_SSH_PORT}" "${DEST_SSH_HOST}" -o StrictHostKeyChecking=no \
-        "wp theme activate '${THEME_SLUG}' --url='${DEST_URL}' --path='${DEST_PATH}' --quiet"
 fi

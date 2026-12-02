@@ -116,10 +116,6 @@ class FrameworkServiceProvider extends MerosServiceProvider {
      * @return void
      */
     final public function register(): void {
-        $managedEnvironments = \MM\Meros\Scripts\ManagedEnvironmentConfig::load();
-        if ($managedEnvironments !== null) {
-            Config::set('environments', $managedEnvironments);
-        }
         $this->initApplicationLogs();
         $this->initHelpers();
         $this->initRegisters();

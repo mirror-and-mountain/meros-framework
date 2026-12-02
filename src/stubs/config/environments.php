@@ -71,14 +71,14 @@ return [
     ],
 
     /**
-     * The configuration for syncing between environments.
-     * This is used when running the `wp meros:env sync` command to determine what should be synced between environments.
+     * The configuration for syncing between local and remote environments.
+     * This is used when running the `wp meros:env sync` command to determine what should be synced.
      * 
      */
     'sync_templates' => [
         /**
          * The default sync configuration used when syncing between environments where no specific configuration is defined. 
-         * See 'specific sync configurations' below. Note that the theme is always synchronised between environments.
+         * See 'specific sync configurations' below. The theme is synced only from local to remote.
          * 
          */
         'default' => [
@@ -113,7 +113,7 @@ return [
         ],
 
         /**
-         * You can specify specific sync configuration for syncing between two environments.
+         * You can specify a sync configuration for either direction between local and a remote environment.
          * Ensure that the array key here is formatted as 'sourceEnvironment_to_destinationEnvironment'.
          * 
          */
@@ -141,52 +141,5 @@ return [
             ]
         ],
 
-        // An example of a sync configuration between the development and staging environments.
-        'development_to_staging' => [
-            'tables' => [
-                'posts'              => true,
-                'postmeta'           => true,
-                'comments'           => true,
-                'commentmeta'        => true,
-                'links'              => true,
-                'terms'              => true,
-                'termmeta'           => true,
-                'term_taxonomy'      => true,
-                'term_relationships' => true,
-                'users'              => false,
-                'usermeta'           => false,
-                'options'            => false,
-            ],
-
-            'uploads' => true,
-            'plugins' => [
-                'create-block-theme' => false, // Example of how to exclude a specific plugin from syncing. All other plugins will be synced.
-            ],
-
-            'options' => [
-                'theme_mods'
-            ]
-        ],
-
-        // An example of a configuration where the 'staging' environment is used as a complete mirror of the production environment.
-        'staging_to_production' => [
-            'tables' => [
-                'posts'              => true,
-                'postmeta'           => true,
-                'comments'           => true,
-                'commentmeta'        => true,
-                'links'              => true,
-                'terms'              => true,
-                'termmeta'           => true,
-                'term_taxonomy'      => true,
-                'term_relationships' => true,
-                'users'              => true,
-                'usermeta'           => true,
-                'options'            => true,
-            ],
-
-            'uploads' => true,
-            'plugins' => true,
-        ]
     ]
 ];
