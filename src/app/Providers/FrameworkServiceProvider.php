@@ -284,6 +284,9 @@ class FrameworkServiceProvider extends MerosServiceProvider {
         $this->app->register(ThemeServiceProvider::class);
         do_action('meros_theme_registered', ThemeFacade::get());
 
+        // Initialise Aeris management restrictions for the admin interface.
+        $this->initAerisManagementRestrictions();
+
         // Enable wp meros cli if appropriate
         if ($this->app->runningInConsole()) {
             $this->initMerosCli();
@@ -293,6 +296,21 @@ class FrameworkServiceProvider extends MerosServiceProvider {
         $this->app->booted(function () {
             do_action('meros_framework_booted');
         });
+    }
+
+    /**
+     * Initialises Aeris management restrictions for the admin interface.
+     *
+     * @return void
+     */
+    private function initAerisManagementRestrictions(): void {
+        if (defined('AERIS_MANAGED') && \AERIS_MANAGED === 'true') {
+            add_action('admin_init', function () {
+                global $submenu;
+                unset($submenu['themes.php'][0]);
+                unset($submenu['themes.php'][15]);
+            });
+        }
     }
 
     /**
