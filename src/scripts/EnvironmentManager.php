@@ -109,7 +109,7 @@ class EnvironmentManager {
             return;
         }
 
-        $initialised = $this->name === 'local_dev' && isset( $_ENV['MEROS_ENVIRONMENT'] )
+        $initialised = $this->name === 'local_dev' && getenv('MEROS_ENVIRONMENT') === 'true'
             ? $this->initLocalConfig( $separator )
             : $this->initRemoteConfig( $separator );
 

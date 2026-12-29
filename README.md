@@ -11,7 +11,19 @@ services for Meros themes, powered by Meros Foundations.
 
 Detailed documentation is maintained in [meros-docs](https://github.com/mirror-and-mountain/meros-docs).
 
+## Vite assets
+
+Vite assets use prebuilt manifests. Local Composer path repositories can symlink
+package checkouts outside the theme: manifests are read from the checkout, while
+browser URLs use the theme's public `vendor/<vendor>/<package>/` path. Run
+`npm run build` in the package after changing its Vite sources. The `@viteAssets`
+directive resolves the manifest at render time, so cached views pick up rebuilt
+bundle filenames. Views compiled before this change need to be recompiled once.
+
 ## Environment synchronisation
+
+Inside the Dev Container, `MEROS_ENVIRONMENT=true` selects local configuration
+from the theme's `.devcontainer/.env`, even when PHP does not populate `$_ENV`.
 
 Configure remote environments and sync templates in your theme's
 `config/environments.php`. Syncs run between the local development environment

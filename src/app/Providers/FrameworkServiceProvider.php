@@ -187,7 +187,8 @@ class FrameworkServiceProvider extends MerosServiceProvider {
                 return "<!-- Vite Assets: No entry or build path defined for context '{$context}' -->";
             }
 
-            return $this->app->make(ViteAssets::class)->render($entry, $buildPath);
+            return '<?php echo app(\MM\Meros\Support\ViteAssets::class)->render('
+                . var_export($entry, true) . ', ' . var_export($buildPath, true) . '); ?>';
         });
     }
 

@@ -3,6 +3,7 @@
 namespace MM\Meros\Support;
 
 use Illuminate\Support\Str;
+use RuntimeException;
 
 class ViteAssets {
     /**
@@ -77,20 +78,51 @@ class ViteAssets {
      * @return string The rendered HTML for including the Vite assets.
      */
     public function render(string $entry, string $buildPath): string {
+        [$rootPath, $rootUrl] = $this->resolveAssetRoot($buildPath);
         $this->entry        = $entry;
         $this->buildPath    = $buildPath;
-        $this->buildUrl     = trailingslashit(Str::replace(get_stylesheet_directory(), get_stylesheet_directory_uri(), $buildPath));
+        $this->buildUrl     = trailingslashit($rootUrl . substr($buildPath, strlen($rootPath)));
         $this->manifestPath = rtrim($buildPath, '/') . '/.vite/manifest.json';
-
-        $this->shortEntry = Str::contains($this->entry, 'vendor')
-            ? 'src/' . Str::after($this->entry, '/src/')
-            : Str::after($this->entry, get_stylesheet_directory() . '/');
+        $this->manifest     = null;
+        $this->shortEntry   = substr($entry, strlen($rootPath));
 
         if ($this->isDev()) {
             return $this->renderDev();
         }
 
         return $this->renderProduction();
+    }
+
+    /**
+     * Map package checkouts back to their public Composer vendor paths.
+     *
+     * @return array{string, string}
+     */
+    protected function resolveAssetRoot(string $buildPath): array {
+        $themePath = trailingslashit(get_stylesheet_directory());
+        $themeUrl = trailingslashit(get_stylesheet_directory_uri());
+        $vendorPath = $themePath . 'vendor/';
+
+        if (Str::startsWith($buildPath, $vendorPath)) {
+            $package = implode('/', array_slice(explode('/', substr($buildPath, strlen($vendorPath))), 0, 2));
+            return [$vendorPath . $package . '/', $themeUrl . 'vendor/' . $package . '/'];
+        }
+
+        if (Str::startsWith($buildPath, $themePath)) {
+            return [$themePath, $themeUrl];
+        }
+
+        foreach (glob($vendorPath . '*/*', GLOB_ONLYDIR) ?: [] as $packagePath) {
+            $resolved = realpath($packagePath);
+            if ($resolved !== false && Str::startsWith($buildPath, $resolved . '/')) {
+                return [
+                    $resolved . '/',
+                    $themeUrl . substr($packagePath, strlen($themePath)) . '/',
+                ];
+            }
+        }
+
+        throw new RuntimeException("Unable to resolve a public Vite asset URL for {$buildPath}.");
     }
 
     /**
@@ -113,6 +145,14 @@ class ViteAssets {
      * @return string The rendered HTML for including the Vite assets from the production build.
      */
     protected function renderProduction(): string {
+        $manifest = $this->getManifest();
+        if (is_string($manifest)) {
+            throw new RuntimeException($manifest);
+        }
+        if (!isset($manifest[$this->shortEntry]['file'])) {
+            throw new RuntimeException("Vite entry [{$this->shortEntry}] not found in manifest. Run 'npm run build'.");
+        }
+
         $html = '';
 
         foreach ($this->styles() as $css) {

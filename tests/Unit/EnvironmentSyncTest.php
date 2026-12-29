@@ -19,6 +19,7 @@ final class EnvironmentSyncTest extends TestCase
     private string $theme;
     private string $log;
     private string|false $path;
+    private string|false $merosEnvironment;
 
     /**
      * Create an isolated theme and simulated WordPress and SSH commands.
@@ -58,6 +59,8 @@ SH);
         }
         putenv('PATH=' . $this->directory . '/bin:' . $this->path);
         putenv('SYNC_TEST_LOG=' . $this->log);
+        $this->merosEnvironment = getenv('MEROS_ENVIRONMENT');
+        putenv('MEROS_ENVIRONMENT=true');
         $_ENV['MEROS_ENVIRONMENT'] = 'true';
     }
 
@@ -70,8 +73,38 @@ SH);
     {
         putenv($this->path === false ? 'PATH' : 'PATH=' . $this->path);
         putenv('SYNC_TEST_LOG');
+        putenv($this->merosEnvironment === false ? 'MEROS_ENVIRONMENT' : 'MEROS_ENVIRONMENT=' . $this->merosEnvironment);
         unset($_ENV['MEROS_ENVIRONMENT']);
         parent::tearDown();
+    }
+
+    public function testLocalConfigLoadsWithoutEnvSuperglobal(): void
+    {
+        unset($_ENV['MEROS_ENVIRONMENT']);
+
+        $manager = EnvironmentManager::get('local_dev', $this->theme);
+
+        self::assertSame('', $manager->getError());
+    }
+
+    /**
+     * @dataProvider nonContainerMarkers
+     */
+    public function testLocalConfigRequiresTrueProcessMarker(string|false $marker): void
+    {
+        putenv($marker === false ? 'MEROS_ENVIRONMENT' : 'MEROS_ENVIRONMENT=' . $marker);
+
+        $manager = EnvironmentManager::get('local_dev', $this->theme);
+
+        self::assertSame('Environment configuration not found.', $manager->getError());
+    }
+
+    public static function nonContainerMarkers(): array
+    {
+        return [
+            'absent' => [false],
+            'disabled' => ['false'],
+        ];
     }
 
     /**
