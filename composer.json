@@ -15,7 +15,7 @@
         "bacon/bacon-qr-code": "^3.0",
         "pragmarx/google2fa": "^9.0",
         "opis/json-schema": "^2.6",
-        "mirror-and-mountain/meros-foundations": "^1.2.0"
+        "mirror-and-mountain/meros-foundations": "^1.0@beta"
     },
     "require-dev": {
         "illuminate/testing": "^13.0",
@@ -44,6 +44,6 @@
             "MM\\Meros\\Scripts\\": "src/scripts/"
         }
     },
-    "minimum-stability": "stable",
+    "minimum-stability": "beta",
     "prefer-stable": true
 }
