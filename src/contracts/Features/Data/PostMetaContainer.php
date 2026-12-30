@@ -19,6 +19,12 @@ class PostMetaContainer extends DataContainer {
     final protected string $prefix = '_meros';
 
     /**
+     * Optional registry identifier for containers that share a storage key.
+     * When empty, the container's name is used as the identifier.
+     */
+    protected string $registryId = '';
+
+    /**
      * An array of arguments for registering the post meta.
      *
      * @var array
@@ -101,7 +107,15 @@ class PostMetaContainer extends DataContainer {
         $this->setItemClass(PostMeta::class);
     }
 
+    /**
+     * Applies the registry ID separately from the WordPress meta key before registration.
+     */
     final protected function whenConfigured(): void {
+        if ($this->registryId !== '') {
+            $this->identifier('registryId', 'snake');
+            $this->setIdentifier($this->registryId);
+        }
+
         parent::whenConfigured();
 
         if (is_array($this->fieldGroup) && !empty($this->fieldGroup)) {

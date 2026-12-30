@@ -18,6 +18,7 @@ use MM\Meros\Contracts\Features\Concerns\IsRegistrable;
 use MM\Meros\Contracts\Features\Concerns\IsMakeable;
 
 use MM\Meros\Facades\Framework;
+use MM\Meros\Support\ThemeVendorPaths;
 
 class Block extends Feature implements Registrable, Makeable {
     /**
@@ -135,15 +136,44 @@ class Block extends Feature implements Registrable, Makeable {
     protected function whenEnabled(): void {
         if ($this->registered === false) {
             add_action('init', function () {
-                $isDynamic = $this->path === '';
-                $blockType = $isDynamic ? $this->getName() : $this->path;
-
-                $registered = register_block_type($blockType, $isDynamic ? $this->getArgs() : []) !== false;
-                $this->registered = $registered;
+                $this->registered = $this->path === ''
+                    ? register_block_type($this->getName(), $this->getArgs()) !== false
+                    : $this->registerMetadataBlock();
             });
         }
 
         $this->registered = true;
+    }
+
+    /**
+     * Registers the block using its metadata file if available.§
+     *
+     * @return boolean
+     */
+    private function registerMetadataBlock(): bool {
+        $path = realpath($this->path);
+        $checkout = $path === false ? null : ThemeVendorPaths::resolveCheckout($path . '/', get_stylesheet_directory());
+        if ($checkout === null) {
+            return register_block_type($this->path) !== false;
+        }
+
+        [$root, $publicPath] = $checkout;
+        $baseUrl = trailingslashit(get_stylesheet_directory_uri()) . $publicPath;
+        // WordPress resolves metadata files to real paths and treats external paths as plugin assets.
+        $resolveAsset = static function (string $url, string $path, string $file) use ($root, $baseUrl): string {
+            if ($path === basename($file) && str_starts_with($file, $root)) {
+                return $baseUrl . substr($file, strlen($root));
+            }
+
+            return $url;
+        };
+
+        add_filter('plugins_url', $resolveAsset, 10, 3);
+        try {
+            return register_block_type($this->path) !== false;
+        } finally {
+            remove_filter('plugins_url', $resolveAsset, 10);
+        }
     }
 
     /**

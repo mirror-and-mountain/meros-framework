@@ -401,6 +401,26 @@ abstract class Field extends Feature implements FormComponent {
     }
 
     /**
+     * Prevents the field from being moved in the form builder.
+     *
+     * @return static
+     */
+    final public function preventMove(): static {
+        $this->__move_locked_by_template = true;
+        return $this;
+    }
+
+    /**
+     * Prevents the field from being removed in the form builder.
+     *
+     * @return static
+     */
+    final public function preventRemove(): static {
+        $this->__remove_locked_by_template = true;
+        return $this;
+    }
+
+    /**
      * For internal use only.
      * Marks the field as a template field.
      *
@@ -1428,6 +1448,16 @@ abstract class Field extends Feature implements FormComponent {
             return $this->defaultValue;
         }
         return $this->castValue($this->defaultValue, $this->dataType);
+    }
+
+    /**
+     * Allows a field type to validate its value before a form response is stored.
+     *
+     * @param mixed $value The value submitted for this field.
+     * @return string|null A validation message, or null when the value is accepted.
+     */
+    public function getSubmissionValidationMessage(mixed $value): ?string {
+        return null;
     }
 
     /**

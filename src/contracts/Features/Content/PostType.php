@@ -153,6 +153,15 @@ class PostType extends Feature implements Makeable, Registrable {
             $this->configureMetaBlocks();
         }
 
+        if (property_exists($this, 'isPurchasable') && 
+            $this->isPurchasable &&
+            method_exists($this, '__configureProductForm') &&
+            method_exists($this, '__configureProductFields')
+        ) {
+            $this->__configureProductForm();
+            $this->__configureProductFields();
+        }
+
         // Fire any actions to run once the cpt is configured.
         do_action("meros_after_post_type_configured_{$this->getHandle()}");
     }
@@ -381,7 +390,7 @@ class PostType extends Feature implements Makeable, Registrable {
      * Associates a field group with this post type, converting it into a post meta container and adding it to the post type's meta containers.
      *
      * @param FieldGroup|Closure|string $fieldGroupOrClosure
-     * @param array                     $callbackOrProps
+     * @param Closure|array             $callbackOrProps For a FieldGroup instance, registryId can distinguish containers that share a storage name.
      *
      * @return PostMetaContainer
      */
@@ -432,7 +441,10 @@ class PostType extends Feature implements Makeable, Registrable {
         }
 
         // Convert the field group into a post meta container and associate it with this post type
-        $container = $this->convertFieldGroupToMeta($fieldGroup);
+        $registryId = $fieldGroupOrClosure instanceof FieldGroup && is_array($callbackOrProps)
+            ? $callbackOrProps['registryId'] ?? ''
+            : '';
+        $container = $this->convertFieldGroupToMeta($fieldGroup, $registryId);
 
         if ($container instanceof PostMetaContainer) {
             $this->metaContainers[] = $container;
@@ -447,10 +459,11 @@ class PostType extends Feature implements Makeable, Registrable {
      * Converts a FieldGroup instance into a PostMetaContainer and associates it with this post type.
      *
      * @param FieldGroup $fieldGroup The FieldGroup instance to convert.
+     * @param string     $registryId Optional identifier independent of the stored meta key.
      *
      * @return PostMetaContainer|null The converted PostMetaContainer, or null if conversion failed.
      */
-    private function convertFieldGroupToMeta(FieldGroup $fieldGroup): ?PostMetaContainer {
+    private function convertFieldGroupToMeta(FieldGroup $fieldGroup, string $registryId): ?PostMetaContainer {
         $id     = $fieldGroup->getId();
         $name   = $fieldGroup->getName();
         $title  = $fieldGroup->getTitle();
@@ -465,6 +478,7 @@ class PostType extends Feature implements Makeable, Registrable {
             PostMetaContainer::class,
             [
                 'name'        => $containerName,
+                'registryId'  => $registryId,
                 'label'       => $title,
                 'description' => $fieldGroup->getDescription()
             ]

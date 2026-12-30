@@ -137,6 +137,14 @@ class ClassInfo {
         $themeUri  = get_template_directory_uri();
 
         $instance->uri = Str::replaceFirst($themePath, $themeUri, $instance->path);
+        if ($instance->uri === $instance->path) {
+            $checkout = ThemeVendorPaths::resolveCheckout($instance->fullPath, get_stylesheet_directory());
+            if ($checkout !== null) {
+                [$root, $publicPath] = $checkout;
+                $relativePath = substr(str_replace('\\', '/', $instance->path) . '/', strlen($root));
+                $instance->uri = rtrim(get_stylesheet_directory_uri(), '/') . '/' . rtrim($publicPath . $relativePath, '/');
+            }
+        }
     }
 
     /**

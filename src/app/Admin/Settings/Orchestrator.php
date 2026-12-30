@@ -59,8 +59,8 @@ class Orchestrator extends SettingsOrchestrator {
      * @return void
      */
     private function registerMenuPages(): void {
-        $this->pages(PackageSettingsPage::class)->register();
         $this->pages(ThemeSettingsPage::class)->register(BaseTheme::class);
+        $this->pages(PackageSettingsPage::class)->register();
         $this->pages(IntegrationsSettingsPage::class)->register();
         $this->pages(AssetGroupSettingsPage::class)->register();
         $this->pages(BlocksSettingsPage::class)->register();

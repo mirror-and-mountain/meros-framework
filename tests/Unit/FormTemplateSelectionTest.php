@@ -2,11 +2,18 @@
 
 namespace MM\Meros\Tests\Unit {
 
+    use MM\Meros\App\Components\Fields\Hidden;
+    use MM\Meros\App\Components\Fields\Repeater;
+    use MM\Meros\App\Components\Fields\Select;
+    use MM\Meros\Contracts\Features\Automation\FlowAction;
     use MM\Meros\Contracts\Features\Components\Form as FormComponent;
     use MM\Meros\Contracts\Features\Content\Concerns\UsesForms;
     use MM\Meros\Contracts\Features\Content\Interfaces\FormHost;
     use MM\Meros\Contracts\Features\Content\PostType;
+    use MM\Meros\Facades\Automation\FlowActions;
+    use MM\Meros\Facades\Components\Fields;
     use MM\Meros\Facades\Content\PostTypes;
+    use MM\Meros\Facades\Framework;
     use MM\Meros\Foundations\Testing\WordPressState;
     use MM\Meros\Testing\FeatureProvider;
     use MM\Meros\Testing\TestCase;
@@ -97,6 +104,60 @@ namespace MM\Meros\Tests\Unit {
             $this->assertFalse($host->areFormActionsLocked(5));
             $this->assertTrue($host->areFormActionsLocked(6));
             $this->assertSame([['action' => 'create-lead', 'action_label' => 'Lead']], $host->getFormActions(6));
+        }
+
+        /**
+         * Boots both editors under one provider to check option isolation without changing the saved meta key.
+         */
+        public function test_form_action_editors_only_show_private_actions_to_hosts_that_opt_in(): void {
+            $provider = new FeatureProvider($this->directory);
+            Framework::swap($provider);
+            foreach (['hidden' => Hidden::class, 'repeater' => Repeater::class, 'select' => Select::class] as $alias => $class) {
+                Fields::checkout($provider)->register($class, $alias);
+            }
+            FlowActions::checkout($provider)->register(FlowAction::class, 'public_action');
+            FlowActions::checkout($provider)->register(PrivateFormAction::class, 'private_action');
+
+            $standard = PostTypes::checkout($provider)->makeFrom(ActionsEditorHost::class);
+            $optedIn = PostTypes::checkout($provider)->makeFrom(PrivateActionsEditorHost::class);
+            do_action('meros_framework_booted');
+
+            foreach ([[$standard, ['public_action']], [$optedIn, ['public_action', 'private_action']]] as [$host, $expected]) {
+                $container = $host->getMetaContainers()[0];
+                $this->assertSame('_meros_form_actions', $container->getName(true));
+                $this->assertSame([$host->getHandle()], $container->getPostTypes());
+
+                $repeater = $container->getFields(true)->first();
+                $this->assertInstanceOf(Repeater::class, $repeater);
+                $select = $repeater->getFields(true)->first();
+                $this->assertInstanceOf(Select::class, $select);
+                $this->assertSame($expected, array_keys($select->toArray()['options']));
+            }
+        }
+    }
+
+    class PrivateFormAction extends FlowAction {
+        /** Requires a host to opt in before the action appears in its editor. */
+        public static bool $private = true;
+    }
+
+    class ActionsEditorHost extends PostType implements FormHost {
+        use UsesForms;
+
+        /** Sets up the default editor, which must not pick up another host's private actions. */
+        protected function configure(): void {
+            $this->handle('standard-host');
+            $this->withActionsEditor();
+        }
+    }
+
+    class PrivateActionsEditorHost extends PostType implements FormHost {
+        use UsesForms;
+
+        /** Opts into a private action while sharing the standard editor's storage key. */
+        protected function configure(): void {
+            $this->handle('opted-in-host');
+            $this->withActionsEditor(['private_action']);
         }
     }
 

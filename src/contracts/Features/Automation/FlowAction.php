@@ -36,7 +36,19 @@ class FlowAction extends Feature implements Registrable, Makeable {
      */
     protected array $outputSchema = [];
 
+    /**
+     * The closure responsible for executing the action's logic.
+     * 
+     * @var Closure|null
+     */
     private ?Closure $runner = null;
+
+    /**
+     * Whether the action is private. Use this to control its visibility in the available flow actions list.
+     *
+     * @var boolean
+     */
+    public static bool $private = false;
 
     use IsRegistrable, IsMakeable;
 

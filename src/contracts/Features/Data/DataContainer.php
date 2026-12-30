@@ -472,14 +472,14 @@ abstract class DataContainer extends Feature implements Storable {
     // =========================================================================
 
     /**
-     * Sets the unique name of the container and returns the container instance.
+     * Sets the storage name independently of any separate registry identifier.
      *
      * @param string $name
      *
      * @return static
      */
     final public function name(string $name): static {
-        $name = $this->setIdentifier($name);
+        $name = Str::snake(Str::replace('-', '_', $name));
         $this->name = $this->prefix !== '' ? $this->prefix . '_' . $name : $name;
 
         $this->afterNameSet();
@@ -539,7 +539,7 @@ abstract class DataContainer extends Feature implements Storable {
     // =========================================================================
 
     /**
-     * Returns the name of the container, optionally with or without the prefix.
+     * Returns the storage name, not the registry identifier, with or without the prefix.
      *
      * @param bool   $withPrefix Whether to include the prefix in the name (default: false).
      * @param string $format The format of the name to return. Can be 'default', 'snake', or 'slug'. Defaults to 'default'.
@@ -547,7 +547,7 @@ abstract class DataContainer extends Feature implements Storable {
      * @return string
      */
     final public function getName(bool $withPrefix = false, string $format = 'default'): string {
-        $name = $this->getIdentifier($format);
+        $name = $format === 'slug' ? Str::slug(Str::replace('_', '-', $this->name)) : $this->name;
         
         if ($withPrefix && $this->prefix !== '') {
             return Str::startsWith($name, $this->prefix) ? $name : $this->prefix . '_' . $name;

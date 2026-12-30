@@ -112,14 +112,9 @@ class ViteAssets {
             return [$themePath, $themeUrl];
         }
 
-        foreach (glob($vendorPath . '*/*', GLOB_ONLYDIR) ?: [] as $packagePath) {
-            $resolved = realpath($packagePath);
-            if ($resolved !== false && Str::startsWith($buildPath, $resolved . '/')) {
-                return [
-                    $resolved . '/',
-                    $themeUrl . substr($packagePath, strlen($themePath)) . '/',
-                ];
-            }
+        $checkout = ThemeVendorPaths::resolveCheckout($buildPath, $themePath);
+        if ($checkout !== null) {
+            return [$checkout[0], $themeUrl . $checkout[1]];
         }
 
         throw new RuntimeException("Unable to resolve a public Vite asset URL for {$buildPath}.");

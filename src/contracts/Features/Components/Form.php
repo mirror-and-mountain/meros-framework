@@ -5,6 +5,7 @@ namespace MM\Meros\Contracts\Features\Components;
 use Closure;
 use Illuminate\Support\Str;
 use Illuminate\Support\Collection;
+use Illuminate\Validation\ValidationException;
 
 use MM\Meros\Contracts\Feature;
 use MM\Meros\Contracts\Features\Makeable;
@@ -249,6 +250,7 @@ class Form extends Feature implements FormComponent, Makeable {
      * @param array $hiddenFields Field names reported hidden by the browser.
      *
      * @return array
+     * @throws ValidationException If a visible field rejects its submitted value.
      */
     public function buildSubmissionPayload(array $fieldValues, array $hiddenFields = []): array {
         $payload = [
@@ -279,6 +281,13 @@ class Form extends Feature implements FormComponent, Makeable {
 
             if (!($field instanceof Field)) {
                 continue;
+            }
+
+            if ($payload['data'][$name]['submission_state'] === 'shown') {
+                $message = $field->getSubmissionValidationMessage($value);
+                if ($message !== null) {
+                    throw ValidationException::withMessages([$name => $message]);
+                }
             }
 
             $group    = $field->getGroup();

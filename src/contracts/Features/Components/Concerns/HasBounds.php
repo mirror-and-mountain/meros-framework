@@ -8,35 +8,46 @@ use MM\Meros\App\Components\Fields\Number;
 /**
  * Trait HasBounds
  *
- * Provides functionality for components that have minimum and maximum bounds.
+ * Provides functionality for components that have minimum and maximum bounds and a positive step.
  */
 trait HasBounds {
     protected int|float|null $min = null;
     protected int|float|null $max = null;
+    protected int|float|null $boundStep = null;
+
+    protected function getStep(): int|float|null {
+        return $this->boundStep;
+    }
 
     /**
-     * Configures the minimum and maximum bounds for the component.
+     * Configures the bounds and step for the component. An explicit step overrides the field default.
      *
      * @param boolean $count
      *
      * @return void
      */
     protected function configureBounds(bool $count = true): void {
-        $this->setSerializableProperties(['min', 'max']);
-        foreach (['min', 'max'] as $name) {
-            if (!array_key_exists($name, $this->passedProps)) continue;
-            $value = $this->passedProps[$name];
+        $this->setSerializableProperties(['min', 'max', 'step']);
+        foreach (['min' => 'min', 'max' => 'max', 'step' => 'boundStep'] as $name => $property) {
+            if (array_key_exists($name, $this->passedProps)) {
+                $value = $this->passedProps[$name];
+            } elseif ($name === 'step' && $this->boundStep !== null) {
+                $value = $this->boundStep;
+            } else {
+                continue;
+            }
             if ($value === null || $value === '') {
-                $this->$name = null;
+                $this->$property = null;
                 $this->removeAttribute($count ? "data-{$name}-count" : $name);
                 continue;
             }
             if (!is_numeric($value) || !is_finite((float) $value) ||
+                ($name === 'step' && $value <= 0) ||
                 ($count && filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]) === false)) {
                 throw new \InvalidArgumentException("Invalid {$name} bound for field '{$this->getName()}'.");
             }
-            $this->$name = $count ? (int) $value : $value + 0;
-            $this->attribute($count ? "data-{$name}-count" : $name, $this->$name);
+            $this->$property = $count ? (int) $value : $value + 0;
+            $this->attribute($count ? "data-{$name}-count" : $name, $this->$property);
         }
         if ($this->min !== null && $this->max !== null && $this->min > $this->max) {
             throw new \InvalidArgumentException("Minimum exceeds maximum for field '{$this->getName()}'.");

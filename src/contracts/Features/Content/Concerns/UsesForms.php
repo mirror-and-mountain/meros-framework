@@ -5,6 +5,7 @@ namespace MM\Meros\Contracts\Features\Content\Concerns;
 use Closure;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 use MM\Meros\App\Models\Post;
 use MM\Meros\App\Models\FormTemplate;
@@ -142,6 +143,8 @@ trait UsesForms {
     abstract public function getHandle(string $format = 'default'): string;
     abstract public function getSingularLabel(): string;
     abstract public function fields(FieldGroup|Closure|string $fieldGroupOrClosure, Closure|array $callbackOrProps = []): PostMetaContainer;
+    abstract public function capabilities(array $capabilities): static;
+    abstract public function getArg(string $key, mixed $default = null): mixed;
 
     abstract protected function makeItem(string $class, array|Closure $callback = [], array $props = []): Makeable;
     abstract protected function getContainer(string $name, bool $withPrefix = false): ?PostMetaContainer;
@@ -237,6 +240,15 @@ trait UsesForms {
             }
         });
         return $this;
+    }
+
+    /**
+     * Checks whether the post type has a configured form of any kind.
+     *
+     * @return boolean
+     */
+    public function hasConfiguredForm(): bool {
+        return $this->hasForm === true;
     }
 
     /**
@@ -816,12 +828,14 @@ trait UsesForms {
 
     /**
      * Initialises the form actions editor.
+     * 
+     * @param array $privateFlowActions The list of private flow actions to include in the editor.
      *
      * @return static
      */
-    private function withActionsEditor(): static {
-        add_action('meros_framework_booted', function () {
-            $this->__configureFormActionsControls();
+    private function withActionsEditor(array $privateFlowActions = []): static {
+        add_action('meros_framework_booted', function () use ($privateFlowActions) {
+            $this->__configureFormActionsControls($privateFlowActions);
         });
 
         return $this;
@@ -831,11 +845,16 @@ trait UsesForms {
      * For internal use only.
      * Configures the meta box used to create form actions.
      *
+     * Uses the host-specific field group ID for registration without changing
+     * the existing form actions meta key.
+     *
+     * @param array $privateFlowActions The list of private flow actions to include in the editor.
+     *
      * @return void
      */
-    private function __configureFormActionsControls(): void {
-        $controls = new FlowControls($this)->getControls()->getId();
-        $container = $this->fields($controls);
+    private function __configureFormActionsControls(array $privateFlowActions = []): void {
+        $controls = new FlowControls($this, [], $privateFlowActions)->getControls();
+        $container = $this->fields($controls, ['registryId' => $controls->getId()]);
 
         if ($this instanceof TemplateCPT) {
             return;
@@ -1670,9 +1689,13 @@ trait UsesForms {
             $data = json_decode(stripslashes($data), true);
         }
 
-        $actions = $this->getFormActions($id);
-        $payload = $instance->buildSubmissionPayload($data, $hiddenFields);
+        try {
+            $payload = $instance->buildSubmissionPayload($data, $hiddenFields);
+        } catch (ValidationException $exception) {
+            return ['message' => $exception->getMessage(), 'type' => 'error'];
+        }
 
+        $actions = $this->getFormActions($id);
         $storedResponseId = $this->storeFormResponse($id, $payload);
         if ($storedResponseId === false) {
             $this->logSubmissionError('Failed to store form response. Form ID: ' . $id);

@@ -71,23 +71,28 @@ class FlowControls {
     /**
      * Constructs a new FlowControls instance.
      *
-     * @param FormHost  $formHost
-     * @param array $defaultDynamicOptions
+     * @param FormHost $formHost
+     * @param array    $defaultDynamicOptions
+     * @param array    $privateFlowActions
      */
-    public function __construct(FormHost $formHost, array $defaultDynamicOptions = []) {
+    public function __construct(FormHost $formHost, array $defaultDynamicOptions = [], array $privateFlowActions = []) {
         $this->formHost = $formHost;
-        $this->availableFlowActions = $this->getAvailableFlowActions();
+        $this->availableFlowActions = $this->getAvailableFlowActions($privateFlowActions);
         $this->defaultDynamicOptions = $this->getDefaultDynamicOptions($defaultDynamicOptions);
         $this->init();
     }
 
     /**
-     * Initialises a FieldGroup instance to contain a Repeater field instance for configuring flow actions.
+     * Initialises the action editor for this form host.
+     *
+     * Each host needs its own field group because it owns both the action options
+     * and the Configure callback. The stored field name remains shared.
      *
      * @return void
      */
     private function init(): void {
-        $group = FieldGroups::checkout(Framework::get())->get('form-actions');
+        $groupId = 'form-actions-' . $this->formHost->getHandle();
+        $group = FieldGroups::checkout(Framework::get())->get($groupId);
 
         if ($group !== null) {
             $this->group = $group;
@@ -95,8 +100,8 @@ class FlowControls {
         }
 
         $this->group = FieldGroups::checkout(Framework::get())
-         ->make(function (FieldGroup $group) {
-            $group->id('form-actions');
+         ->make(function (FieldGroup $group) use ($groupId) {
+            $group->id($groupId);
             $group->title('Form Actions');
             $group->name('form_actions');
             $group->field('repeater', function (Repeater $repeater) {
@@ -662,7 +667,7 @@ class FlowControls {
         $required       = $this->getInputProperty('required', 'boolean', false, $properties);
         $readonly       = $this->getInputProperty('readonly', 'boolean', false, $properties);
         $dynamicAllowed = $this->getInputProperty('allow_dynamic_value', 'boolean', true, $properties);
-        $useDynamic = $this->usesDynamicDefault($properties);
+        $useDynamic     = $this->usesDynamicDefault($properties);
         $options        = $this->getInputProperty('options', 'array', [], $properties);
 
         if ($fieldType === null) {
@@ -744,18 +749,18 @@ class FlowControls {
     }
 
     /**
-     * Infers the field type based on the data type of the item.
-     *
-     * @return string The inferred field type.
-     */
-    /**
      * Helper to retrieve available form actions for the form.
+     * 
+     * @param array $privateFlowActions
      *
      * @return array
      */
-    private function getAvailableFlowActions(): array {
+    private function getAvailableFlowActions(array $privateFlowActions): array {
         return collect(FlowActions::getRegisteredFeatures())
             ->keyBy('alias')
+            ->filter(function ($action, $alias) use ($privateFlowActions) {
+                return !($action['class']::$private) || in_array($alias, $privateFlowActions, true);
+            })
             ->mapWithKeys(function ($action, $alias) {
                 $label = Str::title(Str::replace('_', ' ', $alias));
 
